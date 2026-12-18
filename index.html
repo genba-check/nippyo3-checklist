@@ -51,7 +51,9 @@ header.datebar{
 .datebtn .d1{display:block;font-size:1.25rem;font-weight:700;line-height:1.25}
 .datebtn .d1 .chev{margin-left:.25rem;font-size:1rem;color:var(--dim)}
 .datebtn .d2{display:block;font-size:.75rem;color:var(--dim)}
-main{padding-top:.75rem;padding-bottom:7rem}
+/* main.wrap と書くこと。.wrap の padding 一括指定が main 単体指定に勝ち、
+   下余白が0になって末尾が下部タブに隠れる（LINE内では特に到達不能になる） */
+main.wrap{padding-top:.75rem;padding-bottom:calc(8rem + env(safe-area-inset-bottom,0px) + var(--bottom-padding,0px))}
 nav.tabbar{
   position:fixed;left:0;right:0;bottom:0;z-index:20;
   border-top:1px solid var(--border);background:var(--surface);
@@ -129,6 +131,8 @@ ul.plain{list-style:none;margin:0;padding:0}
   background:var(--surface);font-size:1rem;font-weight:700;color:var(--accent);
 }
 .newstore-form{border-radius:.75rem;border:2px solid var(--accent);background:var(--surface);padding:.75rem}
+/* 開いたフォームの下端が下部タブに隠れないよう、スクロール先に余白を持たせる */
+#newstore-area{scroll-margin-bottom:calc(6rem + env(safe-area-inset-bottom,0px) + var(--bottom-padding,0px))}
 label.flabel{display:block;margin-top:.75rem;font-size:.875rem;font-weight:700}
 input.finput{
   margin-top:.25rem;height:3rem;width:100%;border-radius:.75rem;border:1px solid var(--border);
