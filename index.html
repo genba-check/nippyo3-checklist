@@ -314,6 +314,55 @@ function defaultDay(){
   return { orders:{}, load:[], delivered:[], report:[], temp:[],
            planned:"15:00", clockOut:"", kind:"予定時間" };
 }
+/* ---- 初期データ：2026-12-16分（15件・17品） ----
+   この端末にその日の注文が保存されていない場合だけ入れる。
+   一度入れた後は各自の保存が優先され、消しても戻らない。 */
+var LS_SEEDED = "nippyo3line.seeded.v1";
+var SEED_ORDERS_20261216 = {
+  "10": { "か":1 },
+  "15": { "駒野か":2 },
+  "17": { "8切":3 },
+  "22": { "ノーカット":1 },
+  "23": { "板氷":2 },
+  "24": { "か":3 },
+  "27": { "DRY":60 },
+  "30": { "DRY":2 },
+  "31": { "DRY":4 },
+  "36": { "B3":4, "60":1 },
+  "44": { "60":5, "DRY":2 },
+  "60": { "6ガキ":1 },
+  "65": { "キュ":2 },
+  "89": { "ロン":5 },
+  "90": { "DRY":2 }
+};
+(function applySeed20261216(){
+  var seeded = loadJSON(LS_SEEDED, {});
+  if (seeded["2026-12-16"]) return;
+  var d = days["2026-12-16"];
+  var hasOrders = false;
+  if (d && d.orders) {
+    Object.keys(d.orders).forEach(function(no){
+      var prods = d.orders[no] || {};
+      Object.keys(prods).forEach(function(p){
+        if (prods[p] > 0) hasOrders = true;
+      });
+    });
+  }
+  if (!hasOrders) {
+    if (!d) { d = defaultDay(); days["2026-12-16"] = d; }
+    if (!d.orders) d.orders = {};
+    Object.keys(SEED_ORDERS_20261216).forEach(function(no){
+      var copy = {};
+      Object.keys(SEED_ORDERS_20261216[no]).forEach(function(p){
+        copy[p] = SEED_ORDERS_20261216[no][p];
+      });
+      d.orders[no] = copy;
+    });
+    saveDays();
+  }
+  seeded["2026-12-16"] = true;
+  try { localStorage.setItem(LS_SEEDED, JSON.stringify(seeded)); } catch(e){}
+})();
 var WEEKDAYS = ["日","月","火","水","木","金","土"];
 function pad(n){ return String(n).padStart(2,"0"); }
 function todayLocal(){
