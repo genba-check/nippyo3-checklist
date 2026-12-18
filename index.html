@@ -52,12 +52,11 @@ header.datebar{
 .datebtn .d1 .chev{margin-left:.25rem;font-size:1rem;color:var(--dim)}
 .datebtn .d2{display:block;font-size:.75rem;color:var(--dim)}
 /* main.wrap と書くこと。.wrap の padding 一括指定が main 単体指定に勝ち、
-   下余白が0になって末尾が下部タブに隠れる（LINE内では特に到達不能になる） */
-main.wrap{padding-top:.75rem;padding-bottom:calc(12rem + env(safe-area-inset-bottom,0px) + var(--bottom-padding,0px))}
-/* LINE(LIFF)内では表示領域の下部が隠れ、paddingだけでは末尾まで
-   スクロールしきれないことがあるため、全6画面共通で末尾に実要素の
-   スペーサーを置き、最後の文字・ボタンを下部タブの上まで確実に上げる */
-.endspacer{height:16rem}
+   下余白が0になって末尾が下部タブに隠れる（LINE内では特に到達不能になる）。
+   下余白は最小限：下部タブ3.5rem＋隙間1rem。safe-area／--bottom-padding分は
+   bodyのpadding-bottomが既に足しているので、ここでは足さない（二重にすると
+   末尾に大きな空白が出る） */
+main.wrap{padding-top:.75rem;padding-bottom:4.5rem}
 nav.tabbar{
   position:fixed;left:0;right:0;bottom:0;z-index:20;
   border-top:1px solid var(--border);background:var(--surface);
@@ -136,7 +135,7 @@ ul.plain{list-style:none;margin:0;padding:0}
 }
 .newstore-form{border-radius:.75rem;border:2px solid var(--accent);background:var(--surface);padding:.75rem}
 /* 開いたフォームの下端が下部タブに隠れないよう、スクロール先に余白を持たせる */
-#newstore-area{scroll-margin-bottom:calc(6rem + env(safe-area-inset-bottom,0px) + var(--bottom-padding,0px))}
+#newstore-area{scroll-margin-bottom:calc(4.5rem + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
 label.flabel{display:block;margin-top:.75rem;font-size:.875rem;font-weight:700}
 input.finput{
   margin-top:.25rem;height:3rem;width:100%;border-radius:.75rem;border:1px solid var(--border);
@@ -1420,9 +1419,6 @@ function render(){
   else if (state.tab === "sales") h += salesTabHTML(d);
   else if (state.tab === "report") h += reportTabHTML(d);
   else h += summaryTabHTML(d);
-  /* 全6画面共通の末尾スペーサー。最後の文字・ボタンが下部タブに
-     隠れず、最後までスクロールして見えるようにする */
-  h += '<div class="endspacer" aria-hidden="true"></div>';
   h += "</main>";
   h += '<nav class="tabbar" aria-label="画面切り替え"><div class="grid">';
   TABS.forEach(function(t){
