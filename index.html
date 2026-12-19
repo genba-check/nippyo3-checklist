@@ -262,6 +262,8 @@ input.finput{
 </head>
 <body>
 <div id="app"></div>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
 <script>
 "use strict";
 /* マスタ（既存「ニッピョウ3 チェックリスト」と同一） */
@@ -296,7 +298,7 @@ function noteKind(note){
   if (note.indexOf("伝票なし")>=0 || note.indexOf("金額記入")>=0 || note.indexOf("領収書なし")>=0) return "warn";
   return "info";
 }
-/* ---- 保存（この端末のlocalStorageに日付ごと。共有なし） ---- */
+/* ---- 保存（注文は全員で共有。チェック・報告時間・単価はこの端末だけ） ---- */
 var LS_DAYS = "nippyo3line.days.v1", LS_PRICES = "nippyo3line.prices.v1";
 function loadJSON(key, fallback){
   try {
@@ -410,11 +412,281 @@ function day(){
   if (!days[state.date]) days[state.date] = defaultDay();
   return days[state.date];
 }
+
+/* ---- 注文の共有（Firebase Realtime Database: orders/<日付>） ----
+   共有するのは注文（店舗ごとの商品・数量）と、その日だけの新店舗だけ。
+   積込・配送・日報チェック、報告時間、単価の手動登録は各自のまま。
+   共有側の形: { lines:{<店舗No>:{<商品>:数量}}, temp:{<店舗No>:{name,place,note}}, meta:{v:1} }
+   metaは「一度共有済み」の印。注文を全部消しても残るので、
+   空になった日を各自の古い保存や初期データで埋め直さない。 */
+var FIREBASE_CONFIG = {
+  apiKey: "AIzaSyAMpHY6p1JlVTIKV3yISAiO6jPgyMk92E4",
+  authDomain: "genba-check-nippyo3.firebaseapp.com",
+  databaseURL: "https://genba-check-nippyo3-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "genba-check-nippyo3",
+  storageBucket: "genba-check-nippyo3.firebasestorage.app",
+  messagingSenderId: "404581074386",
+  appId: "1:404581074386:web:66654e6987665b0ac1b40b"
+};
+/* 2026-12-19分の注文（20件・24品）。共有側が空のときだけ初期データとして入れる */
+var SEED_ORDERS_20261219 = {
+  "7":  { "4ガキ":1 },
+  "8":  { "4ガキ":1 },
+  "10": { "か":1 },
+  "12": { "8切":3 },
+  "15": { "駒野か":2 },
+  "17": { "8切":5 },
+  "18": { "4ガキ":2 },
+  "22": { "ノーカット":1 },
+  "27": { "DRY":30 },
+  "28": { "4ガキ":1 },
+  "31": { "DRY":16 },
+  "33": { "4ガキ":1 },
+  "34": { "か":2 },
+  "36": { "B3":8 },
+  "44": { "DRY":4 },
+  "46": { "か":4 },
+  "52": { "DRY":5 },
+  "80": { "クラ":40, "か":10, "ロン":3 },
+  "86": { "か":3 },
+  "90": { "DRY":2, "65":1, "大判":1 }
+};
+var fbDb = null, sharedRef = null, sharedDate = null;
+var sharedLoaded = false, sharedFirst = true, renderDeferred = false;
+/* 共有側の読み込みが終わる前（オフライン含む）の変更はここにためて、
+   読み込み後に共有側へ重ねて書き込む。端末に残すので閉じても消えない */
+var LS_PENDING = "nippyo3line.pending.v1";
+var pending = loadJSON(LS_PENDING, {});
+function savePending(){
+  Object.keys(pending).forEach(function(date){
+    var p = pending[date];
+    if (!p || (!Object.keys(p.lines||{}).length &&
+               !Object.keys(p.tempUp||{}).length &&
+               !(p.tempDel||[]).length)) delete pending[date];
+  });
+  try { localStorage.setItem(LS_PENDING, JSON.stringify(pending)); } catch(e){}
+}
+function pendingFor(date){
+  if (!pending[date]) pending[date] = { lines:{}, tempUp:{}, tempDel:[] };
+  return pending[date];
+}
+/* 商品名をFirebaseのキーにできる形へ（「4.5ダ」のピリオド等） */
+function encKey(s){
+  return String(s).replace(/%/g,"%25").replace(/\./g,"%2E").replace(/\$/g,"%24")
+    .replace(/#/g,"%23").replace(/\[/g,"%5B").replace(/\]/g,"%5D").replace(/\//g,"%2F");
+}
+function decKey(s){
+  return String(s).replace(/%2F/gi,"/").replace(/%5D/gi,"]").replace(/%5B/gi,"[")
+    .replace(/%23/gi,"#").replace(/%24/gi,"$").replace(/%2E/gi,".").replace(/%25/gi,"%");
+}
+function sharedReady(date){ return !!fbDb && sharedLoaded && date === sharedDate; }
+function writeShared(path, value){
+  if (!fbDb) return;
+  try {
+    var ref = fbDb.ref(path);
+    var pr = value == null ? ref.remove() : ref.set(value);
+    if (pr && pr.catch) pr.catch(function(){});
+  } catch(e){}
+}
+function syncWriteLine(date, no, p, qty){
+  if (sharedReady(date)) {
+    writeShared("orders/"+date+"/lines/"+no+"/"+encKey(p), qty > 0 ? qty : null);
+  } else {
+    pendingFor(date).lines[no+"|"+p] = qty;
+    savePending();
+  }
+}
+function syncWriteTemp(date, t){
+  var value = { name:t.name, place:t.place || "", note:t.note || "" };
+  if (sharedReady(date)) {
+    writeShared("orders/"+date+"/temp/"+t.no, value);
+  } else {
+    var p = pendingFor(date);
+    p.tempUp[t.no] = value;
+    p.tempDel = p.tempDel.filter(function(n){ return n !== t.no; });
+    savePending();
+  }
+}
+function syncDeleteTemp(date, no){
+  if (sharedReady(date)) {
+    writeShared("orders/"+date+"/temp/"+no, null);
+    writeShared("orders/"+date+"/lines/"+no, null);
+  } else {
+    var p = pendingFor(date);
+    delete p.tempUp[no];
+    if (p.tempDel.indexOf(no) < 0) p.tempDel.push(no);
+    Object.keys(p.lines).forEach(function(k){
+      if (k.indexOf(no+"|") === 0) delete p.lines[k];
+    });
+    savePending();
+  }
+}
+function payloadFrom(orders, tempArr){
+  var lines = {}, temp = {};
+  Object.keys(orders || {}).forEach(function(no){
+    var prods = {};
+    Object.keys(orders[no] || {}).forEach(function(p){
+      if (orders[no][p] > 0) prods[encKey(p)] = orders[no][p];
+    });
+    if (Object.keys(prods).length) lines[no] = prods;
+  });
+  (tempArr || []).forEach(function(t){
+    temp[t.no] = { name:t.name, place:t.place || "", note:t.note || "" };
+  });
+  return { lines:lines, temp:temp, meta:{ v:1 } };
+}
+function applyShared(date, val){
+  if (!days[date]) days[date] = defaultDay();
+  var d = days[date];
+  var orders = {}, lines = (val && val.lines) || {};
+  Object.keys(lines).forEach(function(no){
+    var prods = {};
+    Object.keys(lines[no] || {}).forEach(function(ep){
+      var qty = clampQty(Number(lines[no][ep]));
+      if (qty > 0) prods[decKey(ep)] = qty;
+    });
+    if (Object.keys(prods).length) orders[no] = prods;
+  });
+  var temp = [], tempObj = (val && val.temp) || {};
+  if (Array.isArray(tempObj)) {
+    tempObj.forEach(function(t){ if (t && t.no != null) temp.push(t); });
+  } else {
+    Object.keys(tempObj).forEach(function(no){
+      var t = tempObj[no] || {};
+      temp.push({ no:Number(no), name:String(t.name || ""),
+                  place:String(t.place || ""), note:String(t.note || "") });
+    });
+  }
+  temp.sort(function(a,b){ return a.no - b.no; });
+  d.orders = orders;
+  d.temp = temp;
+  saveDays();
+}
+/* ためていた変更を、共有側から受け取った注文の上に重ねて書き込む */
+function flushPending(date){
+  var p = pending[date];
+  if (!p) return;
+  delete pending[date];
+  savePending();
+  if (!days[date]) days[date] = defaultDay();
+  var d = days[date];
+  (p.tempDel || []).forEach(function(no){
+    d.temp = d.temp.filter(function(t){ return t.no !== no; });
+    delete d.orders[no];
+    writeShared("orders/"+date+"/temp/"+no, null);
+    writeShared("orders/"+date+"/lines/"+no, null);
+  });
+  Object.keys(p.tempUp || {}).forEach(function(no){
+    var t = { no:Number(no), name:p.tempUp[no].name,
+              place:p.tempUp[no].place || "", note:p.tempUp[no].note || "" };
+    d.temp = d.temp.filter(function(x){ return x.no !== t.no; });
+    d.temp.push(t);
+    writeShared("orders/"+date+"/temp/"+no, p.tempUp[no]);
+  });
+  d.temp.sort(function(a,b){ return a.no - b.no; });
+  Object.keys(p.lines || {}).forEach(function(k){
+    var i = k.indexOf("|");
+    var no = k.slice(0,i), prod = k.slice(i+1), qty = p.lines[k];
+    if (!d.orders[no]) d.orders[no] = {};
+    if (qty > 0) d.orders[no][prod] = qty; else delete d.orders[no][prod];
+    if (Object.keys(d.orders[no]).length === 0) delete d.orders[no];
+    writeShared("orders/"+date+"/lines/"+no+"/"+encKey(prod), qty > 0 ? qty : null);
+  });
+  saveDays();
+}
+function isEditingInput(){
+  var a = document.activeElement;
+  if (!a || !a.getAttribute) return false;
+  if (a.hasAttribute("data-qty") || a.hasAttribute("data-priceinput") ||
+      a.hasAttribute("data-endtime")) return true;
+  var fid = a.getAttribute("data-fid") || "";
+  if (fid.indexOf("temp-") === 0) return true;
+  return (a.id || "").indexOf("new-store-") === 0;
+}
+function renderShared(){
+  /* 入力中は描き直さず、入力が終わってから反映する */
+  if (isEditingInput()) { renderDeferred = true; return; }
+  render();
+}
+/* 共有側が空の日だけ、初期データか各自の保存済み注文を移す。
+   共有側に既にあれば何もしない（各自の古い注文で上書きしない） */
+function migrateOrSeed(date){
+  var payload = null;
+  if (date === "2026-12-19") {
+    payload = payloadFrom(SEED_ORDERS_20261219, []);
+  } else {
+    var d = days[date];
+    var has = false;
+    if (d) {
+      if (d.temp && d.temp.length) has = true;
+      Object.keys(d.orders || {}).forEach(function(no){
+        Object.keys(d.orders[no] || {}).forEach(function(p){
+          if (d.orders[no][p] > 0) has = true;
+        });
+      });
+    }
+    if (has) payload = payloadFrom(d.orders, d.temp);
+  }
+  if (!payload) {
+    sharedLoaded = true;
+    flushPending(date);
+    renderShared();
+    return;
+  }
+  try {
+    fbDb.ref("orders/"+date).transaction(function(cur){
+      return cur == null ? payload : undefined;
+    }, function(err){
+      /* 書けなくても画面は今の注文のまま。以後の変更はそのまま書き込みを試す */
+      if (err && date === sharedDate) sharedLoaded = true;
+    });
+  } catch(e) {
+    if (date === sharedDate) sharedLoaded = true;
+  }
+}
+function onSharedValue(date, snap){
+  if (date !== sharedDate) return;
+  var val = null;
+  try { val = snap.val(); } catch(e){}
+  var isFirst = sharedFirst;
+  sharedFirst = false;
+  if (val == null) {
+    if (isFirst) migrateOrSeed(date);
+    else if (sharedLoaded) { applyShared(date, {}); renderShared(); }
+    return;
+  }
+  sharedLoaded = true;
+  applyShared(date, val);
+  flushPending(date);
+  renderShared();
+}
+function subscribeShared(date){
+  sharedDate = date;
+  sharedLoaded = false;
+  sharedFirst = true;
+  if (sharedRef) { try { sharedRef.off(); } catch(e){} sharedRef = null; }
+  if (!fbDb) return;
+  try {
+    sharedRef = fbDb.ref("orders/"+date);
+    sharedRef.on("value", function(snap){ onSharedValue(date, snap); },
+                 function(){ /* 読めなくても今の注文表示は保つ */ });
+  } catch(e) { sharedRef = null; }
+}
+function initShared(){
+  try {
+    if (window.firebase && firebase.initializeApp) {
+      if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+      fbDb = firebase.database();
+    }
+  } catch(e) { fbDb = null; }
+  subscribeShared(state.date);
+}
 function goToDate(d){
   state.date = d;
   if (!days[d]) { days[d] = defaultDay(); saveDays(); }
   state.openNo = null; state.confirmDeleteNo = null; state.priceEditKey = null;
   state.endText = null; state.formOpen = false; state.nameError = null;
+  subscribeShared(d);
   render();
 }
 function ordersList(d){
@@ -436,7 +708,9 @@ function setLine(no, p, qty){
   if (!d.orders[no]) d.orders[no] = {};
   if (qty > 0) d.orders[no][p] = qty; else delete d.orders[no][p];
   if (Object.keys(d.orders[no]).length === 0) delete d.orders[no];
-  saveDays(); render();
+  saveDays();
+  syncWriteLine(state.date, no, p, qty);
+  render();
 }
 function toggleInList(list, v){
   var i = list.indexOf(v);
@@ -1447,6 +1721,7 @@ function fitShot(){
 
 /* ---- 全体描画 ---- */
 function render(){
+  renderDeferred = false;
   var active = document.activeElement;
   var fid = active && active.getAttribute ? active.getAttribute("data-fid") : null;
   var selStart = null;
@@ -1575,10 +1850,15 @@ document.addEventListener("click", function(e){
       if (!name) { state.nameError = "店名を入れてください。"; render(); break; }
       var place = document.getElementById("new-store-place").value.trim();
       var note = document.getElementById("new-store-note").value.trim();
-      var newNo = 1000;
-      d.temp.forEach(function(t){ if (t.no >= newNo) newNo = t.no+1; });
-      d.temp.push({ no:newNo, name:name, place:place, note:note });
+      /* 全員で共有するので、同時に足してもぶつからない番号にする */
+      var newNo;
+      do {
+        newNo = 1000 + Math.floor(Math.random()*899000);
+      } while (d.orders[newNo] || d.temp.some(function(t){ return t.no === newNo; }));
+      var newTemp = { no:newNo, name:name, place:place, note:note };
+      d.temp.push(newTemp);
       saveDays();
+      syncWriteTemp(state.date, newTemp);
       state.formOpen = false; state.nameError = null;
       state.query = ""; state.block = "全"; state.openNo = newNo;
       render();
@@ -1589,10 +1869,13 @@ document.addEventListener("click", function(e){
       if (!tname) { render(); break; }
       var tplace = document.getElementById("temp-place-"+no).value.trim();
       var tnote = document.getElementById("temp-note-"+no).value.trim();
+      var savedTemp = null;
       d.temp.forEach(function(t){
-        if (t.no===no) { t.name=tname; t.place=tplace; t.note=tnote; }
+        if (t.no===no) { t.name=tname; t.place=tplace; t.note=tnote; savedTemp = t; }
       });
-      saveDays(); render();
+      saveDays();
+      if (savedTemp) syncWriteTemp(state.date, savedTemp);
+      render();
       break;
     }
     case "temp-delete-ask": state.confirmDeleteNo = no; render(); break;
@@ -1605,6 +1888,7 @@ document.addEventListener("click", function(e){
         if (k.indexOf(no+":")===0) delete priceOverrides[k];
       });
       saveDays(); savePrices();
+      syncDeleteTemp(state.date, no);
       state.openNo = null; state.confirmDeleteNo = null;
       render();
       break;
@@ -1698,6 +1982,12 @@ document.addEventListener("focusout", function(e){
     state.endText = null;
     render();
   }
+  /* 入力中に届いた共有の変更を、入力が終わってから画面へ出す */
+  if (renderDeferred) {
+    setTimeout(function(){
+      if (renderDeferred && !isEditingInput()) render();
+    }, 0);
+  }
 });
 document.addEventListener("keydown", function(e){
   if (e.key === "Escape" && state.shot) { closeShot(); return; }
@@ -1716,6 +2006,7 @@ window.addEventListener("resize", function(){
   else if (state.tab === "summary") fitReportCard();
 });
 render();
+initShared();
 </script>
 </body>
 </html>
