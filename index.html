@@ -1064,13 +1064,15 @@ function storeEditorHTML(store, d){
   /* 注文では使わない名前は追加リストに出さない。
      ブロック／ブロック袋はB1・B3の単価引き用、特注板／ロン4×4は
      板氷（梅田サンボア・でこ）／10cm（ウォルドーフ月見）の日報合算用、
-     旧「炭」は過去注文の表示用なので、PRODUCTS・単価・日報側には残す */
+     旧「炭」は過去注文の表示用なので、PRODUCTS・単価・日報側には残す。
+     それ以外の注文で使う商品は、すでに上の行に出ていても全部出す
+     （追加で選びたい時があるため、rowsにあることを理由に除かない） */
   var hiddenFromAdd = {
     "ブロック":true, "ブロック袋":true, "特注板":true,
     "ロン4×4":true, "炭":true
   };
   var addable = PRODUCTS.filter(function(p){
-    return !hiddenFromAdd[p.abbr] && rows.indexOf(p.abbr) < 0;
+    return !hiddenFromAdd[p.abbr];
   });
   h += '<div class="addrow"><select aria-label="追加する商品" data-addsel="1">';
   h += '<option value="">商品を選ぶ</option>';
@@ -1964,7 +1966,10 @@ document.addEventListener("click", function(e){
     case "prod-add":
       if (state.addSel) {
         if (!state.extras[no]) state.extras[no] = [];
-        state.extras[no].push(state.addSel);
+        /* 上の行にすでにある商品も選べるので、同じ商品を重ねて積まない。
+           行はすでに出ているため、数量は上の＋−で調整する */
+        if (state.extras[no].indexOf(state.addSel) < 0)
+          state.extras[no].push(state.addSel);
         state.addSel = "";
         render();
       }
