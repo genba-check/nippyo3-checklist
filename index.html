@@ -304,6 +304,13 @@ function normalizeOrders(orders){
 }
 var ITA = { "板氷":1, "4ガキ":1, "8切":1, "6切":1, "6ガキ":1, "ノーカット":1 };
 function isIta(p){ return !!ITA[p]; }
+/* 日報の板氷欄（5001）と特注板氷欄（5235）は、数量1＝半枚なので
+   大きな数量表示と「計」を枚数換算（数量×0.5）で出す。金額計算には使わない */
+function isReportIta(p){ return isIta(p) || p === "特注板"; }
+function itaQtyText(qty){
+  var v = qty / 2;
+  return Number.isInteger(v) ? String(v) : v.toFixed(1);
+}
 function productIndex(abbr){
   abbr = normalizeProductKey(abbr);
   for (var i=0;i<PRODUCTS.length;i++) if (PRODUCTS[i].abbr===abbr) return i;
@@ -1439,7 +1446,7 @@ function reportCalc(d){
             key: sheetDef.id+":"+(group.label||"")+":"+section.title+":"+row.name,
             name: row.name, cash: cash, qty: qty,
             amount: priced ? amount : null, unpriced: unpriced,
-            ita: section.products.some(isIta)
+            ita: section.products.some(isReportIta)
           });
           qtyTotal += qty;
           if (priced) amountTotal += amount;
@@ -1453,7 +1460,8 @@ function reportCalc(d){
         sheetAmount += amountTotal;
         groupAmount += amountTotal;
         sections.push({ def:section, groupLabel:group.label, rows:rows,
-          qtyTotal:qtyTotal, amountTotal:amountTotal, unpricedRows:sectionUnpriced });
+          qtyTotal:qtyTotal, amountTotal:amountTotal, unpricedRows:sectionUnpriced,
+          ita: section.products.some(isReportIta) });
       });
       groups.push({
         label: group.label, name: group.name,
@@ -1476,7 +1484,7 @@ function reportCalc(d){
       detail: productLabel(o.product)+"（"+(PRODUCT_MAP[normalizeProductKey(o.product)] ? PRODUCT_MAP[normalizeProductKey(o.product)].name : productLabel(o.product))+"）",
       cash: !!cashNos[o.store_no], qty: o.qty, amount: amount,
       unpriced: amount == null,
-      ita: isIta(canonicalProduct(o.store_no, o.product))
+      ita: isReportIta(canonicalProduct(o.store_no, o.product))
     });
     if (amount != null) unmatchedAmount += amount;
   });
@@ -1530,7 +1538,8 @@ function reportTabHTML(d){
       h += '<span class="small b" style="display:block;color:var(--warn-text)">単価未登録の明細があります（金額は売上タブで登録）</span>';
     h += "</span>";
     h += '<span style="flex-shrink:0;text-align:right"><span class="small dim" style="display:block">数量</span>';
-    h += '<span class="b num" style="display:block;font-size:1.875rem;line-height:1">'+r.qty+"</span></span>";
+    h += '<span class="b num" style="display:block;font-size:1.875rem;line-height:1">'+
+      (r.ita ? itaQtyText(r.qty) : r.qty)+"</span></span>";
     h += '<span style="width:7rem;flex-shrink:0;text-align:right"><span class="small dim" style="display:block">金額</span>';
     h += '<span class="b num" style="display:block;font-size:1.5rem;line-height:1">'+
       (r.amount!=null ? yenTotal(r.amount) : "—")+"</span></span>";
@@ -1585,7 +1594,8 @@ function reportTabHTML(d){
         sec.rows.forEach(function(r){ h += renderRow(r); });
         h += "</ul>";
         h += '<div class="secfoot"><span class="b">計</span><span class="num">数量 '+
-          '<span class="b" style="font-size:1.25rem">'+sec.qtyTotal+"</span> ・ "+
+          '<span class="b" style="font-size:1.25rem">'+
+          (sec.ita ? itaQtyText(sec.qtyTotal) : sec.qtyTotal)+"</span> ・ "+
           '<span class="b" style="font-size:1.25rem">'+yenTotal(sec.amountTotal)+"</span></span></div>";
         h += "</section>";
       });
