@@ -529,6 +529,10 @@ var SEED_ORDERS_20261219 = {
 };
 var fbDb = null, sharedRef = null, sharedDate = null;
 var sharedLoaded = false, sharedFirst = true, renderDeferred = false;
+/* 店名検索で日本語入力の変換中かどうか。変換中に画面を作り直すと
+   入力欄が入れ替わり、変換中の文字が勝手に増えてしまうため、
+   変換が終わるまで描き直しを止める */
+var searchComposing = false;
 /* 共有側の読み込みが終わる前（オフライン含む）の変更はここにためて、
    読み込み後に共有側へ重ねて書き込む。端末に残すので閉じても消えない */
 var LS_PENDING = "nippyo3line.pending.v1";
@@ -714,7 +718,8 @@ function flushPending(date){
 function isEditingInput(){
   var a = document.activeElement;
   if (!a || !a.getAttribute) return false;
-  if (a.hasAttribute("data-qty") || a.hasAttribute("data-priceinput") ||
+  if (a.hasAttribute("data-search") || a.hasAttribute("data-qty") ||
+      a.hasAttribute("data-priceinput") ||
       a.hasAttribute("data-endtime")) return true;
   var fid = a.getAttribute("data-fid") || "";
   if (fid.indexOf("temp-") === 0) return true;
@@ -1860,6 +1865,8 @@ function fitShot(){
 
 /* ---- 全体描画 ---- */
 function render(){
+  /* 店名検索の変換中は描き直さない。変換が終わった時点で反映する */
+  if (searchComposing) { renderDeferred = true; return; }
   renderDeferred = false;
   var active = document.activeElement;
   var fid = active && active.getAttribute ? active.getAttribute("data-fid") : null;
@@ -2074,10 +2081,26 @@ document.addEventListener("mousedown", function(e){
   var el = e.target.closest('[data-act="price-clear"], [data-act="kind"]');
   if (el) e.preventDefault();
 });
+document.addEventListener("compositionstart", function(e){
+  if (e.target.hasAttribute && e.target.hasAttribute("data-search"))
+    searchComposing = true;
+});
+document.addEventListener("compositionend", function(e){
+  var el = e.target;
+  if (!el.hasAttribute || !el.hasAttribute("data-search")) return;
+  searchComposing = false;
+  if (!el.isConnected) return;
+  /* 確定した文字そのままで絞り込む */
+  state.query = el.value;
+  render();
+});
 document.addEventListener("input", function(e){
   var el = e.target;
   if (el.hasAttribute("data-search")) {
+    if (!el.isConnected) return;
     state.query = el.value;
+    /* 変換中は描き直さない（描き直すと変換中の文字が増えてしまう） */
+    if (e.isComposing || searchComposing) return;
     render();
   } else if (el.hasAttribute("data-qty")) {
     el.value = el.value.replace(/[^0-9]/g,"");
@@ -2096,7 +2119,15 @@ document.addEventListener("change", function(e){
 });
 document.addEventListener("focusout", function(e){
   var el = e.target;
-  if (el.hasAttribute && el.hasAttribute("data-qty")) {
+  if (el.hasAttribute && el.hasAttribute("data-search")) {
+    /* 変換の確定より先に入力欄を離れた場合も、打った文字で絞り込む。
+       描き直しは下の遅延反映に任せ、移動先の操作を邪魔しない */
+    if (searchComposing) {
+      searchComposing = false;
+      state.query = el.value;
+      renderDeferred = true;
+    }
+  } else if (el.hasAttribute && el.hasAttribute("data-qty")) {
     var no = Number(el.getAttribute("data-no"));
     var p = el.getAttribute("data-p");
     var qty = clampQty(Number(el.value));
