@@ -963,9 +963,19 @@ function unitPriceFor(storeNo, product){
   if (base == null) return null;
   return isIta(canonicalProduct(storeNo, product)) ? base/2 : base;
 }
+/* クラッシュの単価は1ケース（10袋）分の値段。数量は袋数で入るので、
+   金額は袋数÷10×単価で出す（例：100袋×¥2,200ではなく10ケース×¥2,200）。
+   他の商品は単価×数量のまま。売上・日報・配送・注文入力の金額は
+   すべてここを通るので、どの画面でも同じ金額になる */
 function lineAmount(storeNo, product, qty){
   var unit = unitPriceFor(storeNo, product);
-  return unit == null ? null : unit*qty;
+  if (unit == null) return null;
+  if (normalizeProductKey(product) === "クラ") {
+    var def = PRODUCT_MAP["クラ"];
+    var perCase = def && def.perCase ? def.perCase : 10;
+    return unit * qty / perCase;
+  }
+  return unit*qty;
 }
 function yen(n){
   var v = Number.isInteger(n) ? n : Math.round(n*10)/10;
@@ -1122,7 +1132,9 @@ function storeEditorHTML(store, d){
         h += ' <span class="xs dim">（ブロックアイス（袋）の単価）</span>';
       if (p==="B1" && priceOverrides[store.no+":B1"]==null)
         h += ' <span class="xs dim">（ブロックアイスの単価）</span>';
-      if (qty > 0) h += ' <span class="b" style="margin-left:.5rem">= '+yen(price*qty)+"</span>";
+      if (p==="クラ")
+        h += ' <span class="xs dim">（1ケース・10袋の単価）</span>';
+      if (qty > 0) h += ' <span class="b" style="margin-left:.5rem">= '+yen(lineAmount(store.no, p, qty))+"</span>";
     } else {
       h += '<span class="dim">単価未登録</span>';
     }
@@ -1489,6 +1501,8 @@ function salesTabHTML(d){
       h += '<span class="small dim">'+(g.def.perCase ? g.def.perCase+"袋=1ケース" : esc(g.def.packNote))+"</span>";
     if (isIta(g.product))
       h += '<span class="small dim">数量1＝半枚（単価は板氷の半額）</span>';
+    if (g.product === "クラ")
+      h += '<span class="small dim">単価は1ケース（10袋）分</span>';
     h += "</h2><ul>";
     g.lines.forEach(function(l){
       var store = storeMap[l.store_no] || { no:l.store_no, name:"店舗"+l.store_no, notes:[] };
@@ -1502,7 +1516,7 @@ function salesTabHTML(d){
       h += '<span class="small dim num" style="display:block">数量 '+l.qty+"</span></span>";
       h += priceCellHTML(store, g.product);
       h += '<span class="b num" style="width:6rem;flex-shrink:0;text-align:right">'+
-        (price!=null ? yen(price*l.qty) : "—")+"</span></li>";
+        (price!=null ? yen(lineAmount(l.store_no, g.product, l.qty)) : "—")+"</span></li>";
     });
     h += "</ul>";
     h += '<div class="secfoot"><span class="b">計</span><span class="num">数量 '+qtyTotal;
