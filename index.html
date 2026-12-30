@@ -963,18 +963,29 @@ function unitPriceFor(storeNo, product){
   if (base == null) return null;
   return isIta(canonicalProduct(storeNo, product)) ? base/2 : base;
 }
-/* クラッシュの単価は1ケース（10袋）分の値段。数量は袋数で入るので、
-   金額は袋数÷10×単価で出す（例：100袋×¥2,200ではなく10ケース×¥2,200）。
-   他の商品は単価×数量のまま。売上・日報・配送・注文入力の金額は
-   すべてここを通るので、どの画面でも同じ金額になる */
+/* 単価が1ケース分の値段になっているものは、数量（袋・個の数）を
+   1ケースの入数で割ってから単価を掛ける。
+   ・クラッシュ：全店とも1ケース（10袋）分の単価
+     （例：100袋×¥2,200ではなく10ケース×¥2,200）
+   ・モリタ屋（82）のおいしい氷：1ケース（12個入り）分の単価¥2,110
+     （例：数量12×¥2,110ではなく1ケース×¥2,110）
+   他店のおいしい氷や他の商品は単価×数量のまま割らない。
+   売上・日報・配送・注文入力の金額はすべてここを通るので、
+   どの画面でも同じ金額になる */
+function casePriceDivisor(storeNo, product){
+  product = normalizeProductKey(product);
+  if (product === "クラ") {
+    var def = PRODUCT_MAP["クラ"];
+    return def && def.perCase ? def.perCase : 10;
+  }
+  if (Number(storeNo) === 82 && product === "おいしい氷") return 12;
+  return null;
+}
 function lineAmount(storeNo, product, qty){
   var unit = unitPriceFor(storeNo, product);
   if (unit == null) return null;
-  if (normalizeProductKey(product) === "クラ") {
-    var def = PRODUCT_MAP["クラ"];
-    var perCase = def && def.perCase ? def.perCase : 10;
-    return unit * qty / perCase;
-  }
+  var divisor = casePriceDivisor(storeNo, product);
+  if (divisor) return unit * qty / divisor;
   return unit*qty;
 }
 function yen(n){
@@ -1134,6 +1145,8 @@ function storeEditorHTML(store, d){
         h += ' <span class="xs dim">（ブロックアイスの単価）</span>';
       if (p==="クラ")
         h += ' <span class="xs dim">（1ケース・10袋の単価）</span>';
+      if (store.no===82 && p==="おいしい氷")
+        h += ' <span class="xs dim">（1ケース・12個の単価）</span>';
       if (qty > 0) h += ' <span class="b" style="margin-left:.5rem">= '+yen(lineAmount(store.no, p, qty))+"</span>";
     } else {
       h += '<span class="dim">単価未登録</span>';
@@ -1513,7 +1526,9 @@ function salesTabHTML(d){
       if (store.temp) h += '<span class="badge new">新店舗</span>';
       if (cashNos[l.store_no]) h += '<span class="badge cash">現金</span>';
       h += "</span>";
-      h += '<span class="small dim num" style="display:block">数量 '+l.qty+"</span></span>";
+      h += '<span class="small dim num" style="display:block">数量 '+l.qty+
+        (l.store_no===82 && g.product==="おいしい氷"
+          ? "（単価は1ケース・12個分）" : "")+"</span></span>";
       h += priceCellHTML(store, g.product);
       h += '<span class="b num" style="width:6rem;flex-shrink:0;text-align:right">'+
         (price!=null ? yen(lineAmount(l.store_no, g.product, l.qty)) : "—")+"</span></li>";
