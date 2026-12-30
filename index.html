@@ -117,6 +117,22 @@ ul.plain{list-style:none;margin:0;padding:0}
 }
 .delprod{width:2.5rem;height:3rem;flex-shrink:0;border-radius:.75rem;border:1px solid #fca5a5;font-size:1.125rem;font-weight:700;color:var(--red)}
 @media (prefers-color-scheme:dark){.delprod{border-color:#7f1d1d}}
+/* ケース換算のある商品：ケース欄と袋欄を分け、合計を自動で出す。
+   保存・共有するのは今まで通り合計数量だけ */
+.prodrow.caseprod{display:block}
+.case-head{display:flex;align-items:center;gap:.5rem}
+.case-controls{margin-top:.5rem;border:1px solid var(--border);background:var(--bg);border-radius:.75rem;padding:.5rem}
+.case-grid{display:grid;grid-template-columns:1fr 1fr;gap:.375rem}
+.qtygroup{min-width:0}
+.qtylabel{display:block;margin-bottom:.25rem;font-size:.875rem;font-weight:700;color:var(--dim);text-align:center}
+.case-controls .stepper{gap:.25rem}
+.case-controls .stepper button{width:2.5rem;height:2.75rem;border-radius:.625rem;font-size:1.375rem}
+.case-controls .stepper .minus{background:var(--surface)}
+.case-controls .stepper button.off{opacity:.35}
+.case-controls .stepper input{flex:1;min-width:0;width:auto;height:2.75rem;border-radius:.625rem;padding:0;font-size:1.125rem}
+.case-total{margin-top:.5rem;border-top:1px solid var(--border);padding-top:.375rem;display:flex;align-items:baseline;justify-content:space-between}
+.case-total .totallabel{font-size:.875rem;font-weight:700;color:var(--dim)}
+.case-total .totalval{font-size:1.25rem;font-weight:700;color:var(--accent)}
 .addrow{margin-top:1rem;display:flex;gap:.5rem}
 .addrow select{
   height:3rem;min-width:0;flex:1;border-radius:.75rem;border:1px solid var(--border);
@@ -483,6 +499,9 @@ var state = {
   shot: false, closeVisible: false, endText: null
 };
 var closeTimer = null, copiedTimer = null;
+/* 描き直しの最中かどうか。innerHTMLの入れ替えで古い入力欄の
+   focusoutが来ても、その古い値を確定し直さないために使う */
+var rendering = false;
 
 function day(){
   if (!days[state.date]) days[state.date] = defaultDay();
@@ -719,6 +738,7 @@ function isEditingInput(){
   var a = document.activeElement;
   if (!a || !a.getAttribute) return false;
   if (a.hasAttribute("data-search") || a.hasAttribute("data-qty") ||
+      a.hasAttribute("data-qtycase") || a.hasAttribute("data-qtybag") ||
       a.hasAttribute("data-priceinput") ||
       a.hasAttribute("data-endtime")) return true;
   var fid = a.getAttribute("data-fid") || "";
@@ -835,6 +855,62 @@ function setLine(no, p, qty){
   saveDays();
   syncWriteLine(state.date, no, p, qty);
   render();
+}
+/* ケース欄・袋欄の入力を、保存する合計数量へ換算する。
+   袋欄はケースに満たない分。袋欄へ換算分以上を打っても合計はそのまま保たれ、
+   表示はケース＋残りの袋へそろう（例：かちわり袋欄に17 → 4ケース＋1袋・合計17袋） */
+function qtyInputTotal(el){
+  var no = Number(el.getAttribute("data-no"));
+  var p = normalizeProductKey(el.getAttribute("data-p"));
+  var def = PRODUCT_MAP[p];
+  var qty = qtyOf(day(), no, p);
+  var entered = clampQty(Number(el.value));
+  if (el.hasAttribute("data-qtycase") && def && def.perCase)
+    return clampQty(entered*def.perCase + qty%def.perCase);
+  if (el.hasAttribute("data-qtybag") && def && def.perCase)
+    return clampQty(Math.floor(qty/def.perCase)*def.perCase + entered);
+  return entered;
+}
+function isQtyInput(el){
+  /* 描き直しで画面から外れた古い欄は対象にしない。
+     外れた欄の古い値が後から確定すると、＋−で変えた数量が戻ってしまう */
+  return !!(el && el.isConnected !== false && el.hasAttribute &&
+    (el.hasAttribute("data-qty") || el.hasAttribute("data-qtycase") ||
+     el.hasAttribute("data-qtybag")));
+}
+/* 入力欄の値を確定する。変わったときだけ保存・共有・描き直しをする */
+function commitQtyInput(el){
+  var no = Number(el.getAttribute("data-no"));
+  var p = el.getAttribute("data-p");
+  var total = qtyInputTotal(el);
+  if (total !== qtyOf(day(), no, p)) { setLine(no, p, total); return true; }
+  var def = PRODUCT_MAP[normalizeProductKey(p)];
+  if (el.hasAttribute("data-qtycase") && def && def.perCase)
+    el.value = Math.floor(total/def.perCase);
+  else if (el.hasAttribute("data-qtybag") && def && def.perCase)
+    el.value = total%def.perCase;
+  else el.value = total;
+  return false;
+}
+/* ＋−ボタンの増減。ケース・袋それぞれ0のときはその欄の−で
+   もう一方を減らさない（欄を分けた意味を保つ）。
+   −ボタンは0でも無効化しない：袋欄へ換算分以上を打った直後は
+   確定前でケース欄が0表示でも、ケースの−を押せるようにするため。
+   減らせなかったときは false を返す */
+function applyQtyDelta(no, p, act, baseQty){
+  var def = PRODUCT_MAP[normalizeProductKey(p)];
+  var perCase = def && def.perCase ? def.perCase : null;
+  if (act === "qty-plus" || act === "qty-bag-plus") setLine(no, p, baseQty+1);
+  else if (act === "qty-minus") setLine(no, p, baseQty-1);
+  else if (act === "qty-case-plus" && perCase) setLine(no, p, baseQty+perCase);
+  else if (act === "qty-case-minus" && perCase) {
+    if (Math.floor(baseQty/perCase) === 0) return false;
+    setLine(no, p, baseQty-perCase);
+  } else if (act === "qty-bag-minus" && perCase) {
+    if (baseQty%perCase === 0) return false;
+    setLine(no, p, baseQty-1);
+  } else return false;
+  return true;
 }
 function toggleInList(list, v){
   var i = list.indexOf(v);
@@ -1023,7 +1099,12 @@ function storeEditorHTML(store, d){
       var amt = lineAmount(store.no, p, qty);
       if (amt != null) subtotal += amt; else unpricedLines++;
     }
-    h += '<li class="prodrow"><span class="info">';
+    var perCase = def && def.perCase ? def.perCase : null;
+    var caseQty = perCase ? Math.floor(qty/perCase) : 0;
+    var bagQty = perCase ? qty%perCase : qty;
+    h += '<li class="prodrow'+(perCase ? " caseprod" : "")+'">';
+    if (perCase) h += '<div class="case-head">';
+    h += '<span class="info">';
     h += '<span class="abbr">'+esc(productLabel(p))+"</span>";
     h += '<span class="pname">'+esc(def ? def.name : productLabel(p))+
       (def && def.perCase ? "（"+def.perCase+"袋=1ケース）"
@@ -1046,6 +1127,26 @@ function storeEditorHTML(store, d){
       h += '<span class="dim">単価未登録</span>';
     }
     h += "</span></span>";
+    if (perCase) {
+      if (!isUsual) {
+        h += '<button type="button" class="delprod" aria-label="'+esc(productLabel(p))+'を削除" data-act="prod-remove" data-no="'+store.no+'" data-p="'+esc(p)+'">×</button>';
+      }
+      h += "</div>";
+      h += '<div class="case-controls"><div class="case-grid">';
+      h += '<div class="qtygroup"><span class="qtylabel">ケース</span><span class="stepper">';
+      h += '<button type="button" class="minus'+(caseQty===0 ? " off" : "")+'" aria-label="'+esc(productLabel(p))+'のケースを1減らす" data-act="qty-case-minus" data-no="'+store.no+'" data-p="'+esc(p)+'">−</button>';
+      h += '<input class="num" aria-label="'+esc(productLabel(p))+'のケース数" inputmode="numeric" pattern="[0-9]*" data-qtycase="1" data-no="'+store.no+'" data-p="'+esc(p)+'" value="'+caseQty+'">';
+      h += '<button type="button" class="plus" aria-label="'+esc(productLabel(p))+'のケースを1増やす" data-act="qty-case-plus" data-no="'+store.no+'" data-p="'+esc(p)+'">＋</button>';
+      h += "</span></div>";
+      h += '<div class="qtygroup"><span class="qtylabel">袋</span><span class="stepper">';
+      h += '<button type="button" class="minus'+(bagQty===0 ? " off" : "")+'" aria-label="'+esc(productLabel(p))+'の袋を1減らす" data-act="qty-bag-minus" data-no="'+store.no+'" data-p="'+esc(p)+'">−</button>';
+      h += '<input class="num" aria-label="'+esc(productLabel(p))+'の袋数" inputmode="numeric" pattern="[0-9]*" data-qtybag="1" data-no="'+store.no+'" data-p="'+esc(p)+'" value="'+bagQty+'">';
+      h += '<button type="button" class="plus" aria-label="'+esc(productLabel(p))+'の袋を1増やす" data-act="qty-bag-plus" data-no="'+store.no+'" data-p="'+esc(p)+'">＋</button>';
+      h += "</span></div></div>";
+      h += '<div class="case-total"><span class="totallabel">合計</span>'+
+        '<span class="totalval num" data-qtytotal="1">'+qty+"袋</span></div>";
+      h += "</div>";
+    } else {
     h += '<span class="stepper">';
     h += '<button type="button" class="minus" aria-label="'+esc(productLabel(p))+'を1減らす" data-act="qty-minus" data-no="'+store.no+'" data-p="'+esc(p)+'">−</button>';
     h += '<input class="num" aria-label="'+esc(productLabel(p))+'の数量" inputmode="numeric" pattern="[0-9]*" data-qty="1" data-no="'+store.no+'" data-p="'+esc(p)+'" value="'+qty+'">';
@@ -1053,6 +1154,7 @@ function storeEditorHTML(store, d){
     h += "</span>";
     if (!isUsual) {
       h += '<button type="button" class="delprod" aria-label="'+esc(productLabel(p))+'を削除" data-act="prod-remove" data-no="'+store.no+'" data-p="'+esc(p)+'">×</button>';
+    }
     }
     h += "</li>";
   });
@@ -1900,7 +2002,12 @@ function render(){
   h += "</div></nav>";
   if (state.calendarOpen) h += calendarHTML();
   if (state.shot) h += shotOverlayHTML(d);
-  document.getElementById("app").innerHTML = h;
+  rendering = true;
+  try {
+    document.getElementById("app").innerHTML = h;
+  } finally {
+    rendering = false;
+  }
   if (state.tab === "summary" && !state.shot) fitReportCard();
   if (state.shot) fitShot();
   if (state.priceEditKey) {
@@ -1939,6 +2046,23 @@ document.addEventListener("click", function(e){
   var d = day();
   var no = el.getAttribute("data-no") ? Number(el.getAttribute("data-no")) : null;
   var p = el.getAttribute("data-p");
+  /* 数量を打った直後に＋−を押しても、打った分を先に確定してから増減する。
+     同じ商品なら合計へ直接増減を重ね、保存・共有は1回だけにする */
+  var qtyActs = { "qty-plus":1, "qty-minus":1, "qty-case-plus":1,
+    "qty-case-minus":1, "qty-bag-plus":1, "qty-bag-minus":1 };
+  if ((qtyActs[act] || act === "prod-remove") && isQtyInput(document.activeElement)) {
+    var activeInput = document.activeElement;
+    var sameLine = Number(activeInput.getAttribute("data-no")) === no &&
+      normalizeProductKey(activeInput.getAttribute("data-p")) === normalizeProductKey(p);
+    if (sameLine && qtyActs[act]) {
+      var baseQty = qtyInputTotal(activeInput);
+      /* 減らせない−でも、打った分だけは確定する */
+      if (!applyQtyDelta(no, p, act, baseQty) && baseQty !== qtyOf(day(), no, p))
+        setLine(no, p, baseQty);
+      return;
+    }
+    if (!sameLine) commitQtyInput(activeInput);
+  }
   switch (act) {
     case "prev-day": goToDate(shiftDate(state.date,-1)); break;
     case "next-day": goToDate(shiftDate(state.date,1)); break;
@@ -1971,8 +2095,10 @@ document.addEventListener("click", function(e){
       state.openNo = state.openNo===no ? null : no;
       state.addSel = ""; state.confirmDeleteNo = null;
       render(); break;
-    case "qty-minus": setLine(no, p, qtyOf(d,no,p)-1); break;
-    case "qty-plus": setLine(no, p, qtyOf(d,no,p)+1); break;
+    case "qty-minus": case "qty-plus":
+    case "qty-case-minus": case "qty-case-plus":
+    case "qty-bag-minus": case "qty-bag-plus":
+      applyQtyDelta(no, p, act, qtyOf(d,no,p)); break;
     case "prod-add":
       if (state.addSel) {
         if (!state.extras[no]) state.extras[no] = [];
@@ -2078,7 +2204,10 @@ document.addEventListener("click", function(e){
   }
 });
 document.addEventListener("mousedown", function(e){
-  var el = e.target.closest('[data-act="price-clear"], [data-act="kind"]');
+  var el = e.target.closest('[data-act="price-clear"], [data-act="kind"], ' +
+    '[data-act="qty-plus"], [data-act="qty-minus"], [data-act="qty-case-plus"], ' +
+    '[data-act="qty-case-minus"], [data-act="qty-bag-plus"], [data-act="qty-bag-minus"], ' +
+    '[data-act="prod-remove"]');
   if (el) e.preventDefault();
 });
 document.addEventListener("compositionstart", function(e){
@@ -2102,8 +2231,24 @@ document.addEventListener("input", function(e){
     /* 変換中は描き直さない（描き直すと変換中の文字が増えてしまう） */
     if (e.isComposing || searchComposing) return;
     render();
-  } else if (el.hasAttribute("data-qty")) {
+  } else if (el.hasAttribute("data-qty") || el.hasAttribute("data-qtycase") ||
+             el.hasAttribute("data-qtybag")) {
     el.value = el.value.replace(/[^0-9]/g,"");
+    /* 打っている間も合計だけ先に自動で出す（保存は欄を離れたとき） */
+    if (el.hasAttribute("data-qtycase") || el.hasAttribute("data-qtybag")) {
+      var li = el.closest("li");
+      var def = PRODUCT_MAP[normalizeProductKey(el.getAttribute("data-p"))];
+      if (li && def && def.perCase) {
+        var caseInput = li.querySelector("[data-qtycase]");
+        var bagInput = li.querySelector("[data-qtybag]");
+        var totalEl = li.querySelector("[data-qtytotal]");
+        if (caseInput && bagInput && totalEl) {
+          var liveTotal = clampQty((Number(caseInput.value)||0)*def.perCase +
+            (Number(bagInput.value)||0));
+          totalEl.textContent = liveTotal+"袋";
+        }
+      }
+    }
   } else if (el.hasAttribute("data-priceinput")) {
     el.value = el.value.replace(/[^0-9]/g,"");
   } else if (el.hasAttribute("data-endtime")) {
@@ -2119,7 +2264,10 @@ document.addEventListener("change", function(e){
 });
 document.addEventListener("focusout", function(e){
   var el = e.target;
-  if (el.hasAttribute && el.hasAttribute("data-search")) {
+  if (rendering || el.isConnected === false) {
+    /* 描き直しで外れる古い欄。古い値を確定すると新しい数量が戻ってしまう。
+       打った分は＋−や欄移動の時点で確定済み */
+  } else if (el.hasAttribute && el.hasAttribute("data-search")) {
     /* 変換の確定より先に入力欄を離れた場合も、打った文字で絞り込む。
        描き直しは下の遅延反映に任せ、移動先の操作を邪魔しない */
     if (searchComposing) {
@@ -2127,12 +2275,27 @@ document.addEventListener("focusout", function(e){
       state.query = el.value;
       renderDeferred = true;
     }
-  } else if (el.hasAttribute && el.hasAttribute("data-qty")) {
-    var no = Number(el.getAttribute("data-no"));
-    var p = el.getAttribute("data-p");
-    var qty = clampQty(Number(el.value));
-    if (qty !== qtyOf(day(), no, p)) setLine(no, p, qty);
-    else el.value = qty;
+  } else if (isQtyInput(el)) {
+    /* ケース欄から袋欄へ移るような移動先は、描き直し後も同じ欄へ戻す */
+    var rel = e.relatedTarget;
+    var relKind = null, relNo = null, relP = null;
+    if (isQtyInput(rel)) {
+      relKind = rel.hasAttribute("data-qtycase") ? "data-qtycase"
+        : rel.hasAttribute("data-qtybag") ? "data-qtybag" : "data-qty";
+      relNo = Number(rel.getAttribute("data-no"));
+      relP = normalizeProductKey(rel.getAttribute("data-p"));
+    }
+    if (commitQtyInput(el) && relKind) {
+      var inputs = document.querySelectorAll("["+relKind+"]");
+      for (var i=0;i<inputs.length;i++) {
+        if (Number(inputs[i].getAttribute("data-no")) === relNo &&
+            normalizeProductKey(inputs[i].getAttribute("data-p")) === relP) {
+          inputs[i].focus();
+          inputs[i].select();
+          break;
+        }
+      }
+    }
   } else if (el.hasAttribute && el.hasAttribute("data-priceinput")) {
     var pno = Number(el.getAttribute("data-no"));
     var pp = el.getAttribute("data-p");
@@ -2165,7 +2328,8 @@ document.addEventListener("focusout", function(e){
 document.addEventListener("keydown", function(e){
   if (e.key === "Escape" && state.shot) { closeShot(); return; }
   if (e.key === "Enter" && e.target.hasAttribute &&
-      (e.target.hasAttribute("data-qty") || e.target.hasAttribute("data-priceinput"))) {
+      (e.target.hasAttribute("data-qty") || e.target.hasAttribute("data-qtycase") ||
+       e.target.hasAttribute("data-qtybag") || e.target.hasAttribute("data-priceinput"))) {
     e.target.blur();
   }
 });
