@@ -122,22 +122,33 @@ ul.plain{list-style:none;margin:0;padding:0}
 }
 .delprod{width:2.5rem;height:3rem;flex-shrink:0;border-radius:.75rem;border:1px solid #fca5a5;font-size:1.125rem;font-weight:700;color:var(--red)}
 @media (prefers-color-scheme:dark){.delprod{border-color:#7f1d1d}}
-/* ケース換算のある商品：ケース欄と袋欄を分け、合計を自動で出す。
+/* ケース換算のある商品：数量欄は1つだけ置き、右のボタン1つで
+   ケース入力と単品（袋）入力を入れ替える。合計袋数は大きく出す。
    保存・共有するのは今まで通り合計数量だけ */
 .prodrow.caseprod{display:block}
 .case-head{display:flex;align-items:center;gap:.5rem}
 .case-controls{margin-top:.375rem;border:1px solid var(--border);background:var(--bg);border-radius:.75rem;padding:.375rem .5rem}
-.case-grid{display:grid;grid-template-columns:1fr 1fr;gap:.375rem}
-.qtygroup{min-width:0}
-.qtylabel{display:block;margin-bottom:.125rem;font-size:.875rem;font-weight:700;color:var(--dim);text-align:center}
-.case-controls .stepper{gap:.25rem}
-.case-controls .stepper button{width:2.5rem;height:2.75rem;border-radius:.625rem;font-size:1.375rem}
+.case-row{display:flex;align-items:stretch;gap:.375rem}
+.case-controls .stepper{flex:1;min-width:0;gap:.25rem}
+.case-controls .stepper button{width:2.75rem;height:2.75rem;border-radius:.625rem;font-size:1.375rem}
 .case-controls .stepper .minus{background:var(--surface)}
 .case-controls .stepper button.off{opacity:.35}
-.case-controls .stepper input{flex:1;min-width:0;width:auto;height:2.75rem;border-radius:.625rem;padding:0;font-size:1.125rem}
-.case-total{margin-top:.375rem;border-top:1px solid var(--border);padding-top:.25rem;display:flex;align-items:baseline;justify-content:space-between}
+.case-controls .stepper input{flex:1;min-width:0;width:auto;height:2.75rem;border-radius:.625rem;padding:0;font-size:1.25rem}
+/* 切替ボタンは今の入力単位を表示する。ケースのときは色付き、
+   単品のときは白地にして、どちらで打っているか一目で分かるようにする */
+.unit-toggle{
+  flex-shrink:0;min-width:6.5rem;height:2.75rem;border-radius:.625rem;
+  padding:0 .75rem;font-size:1.125rem;font-weight:700;
+  display:flex;align-items:center;justify-content:center;gap:.375rem;
+}
+.unit-toggle.is-case{background:var(--accent);color:var(--on-accent);border:1px solid var(--accent)}
+.unit-toggle.is-bara{background:var(--surface);color:var(--text);border:1px solid var(--border)}
+.unit-toggle:active{opacity:.8}
+.unit-toggle .unit-swap{font-size:1rem;opacity:.75}
+.case-total{margin-top:.375rem;border-top:1px solid var(--border);padding-top:.25rem;display:flex;align-items:baseline;justify-content:space-between;gap:.5rem}
 .case-total .totallabel{font-size:1rem;font-weight:700;color:var(--dim)}
-.case-total .totalval{font-size:1.75rem;line-height:1.15;font-weight:700;color:var(--accent)}
+.case-total .breakdown{margin-left:.5rem;font-size:.875rem;font-weight:400;color:var(--dim);white-space:nowrap}
+.case-total .totalval{flex-shrink:0;font-size:1.75rem;line-height:1.15;font-weight:700;color:var(--accent)}
 .addrow{margin-top:.75rem;display:flex;gap:.5rem}
 .addrow select{
   height:3rem;min-width:0;flex:1;border-radius:.75rem;border:1px solid var(--border);
@@ -501,7 +512,10 @@ var state = {
   sheetId: REPORT_SHEETS[0] ? REPORT_SHEETS[0].id : "2",
   priceEditKey: null,
   copied: false, copyFailed: false,
-  shot: false, closeVisible: false, endText: null
+  shot: false, closeVisible: false, endText: null,
+  /* ケース換算商品の入力単位（"case"／"bara"）。日付＋店舗＋商品ごと。
+     画面だけの状態で、保存・共有はしない */
+  unitModes: {}
 };
 var closeTimer = null, copiedTimer = null;
 /* 描き直しの最中かどうか。innerHTMLの入れ替えで古い入力欄の
@@ -861,9 +875,31 @@ function setLine(no, p, qty){
   syncWriteLine(state.date, no, p, qty);
   render();
 }
-/* ケース欄・袋欄の入力を、保存する合計数量へ換算する。
-   袋欄はケースに満たない分。袋欄へ換算分以上を打っても合計はそのまま保たれ、
-   表示はケース＋残りの袋へそろう（例：かちわり袋欄に17 → 4ケース＋1袋・合計17袋） */
+/* ケース換算商品の入力単位。数量欄は1つで、切替ボタンで
+   ケース入力と単品（袋）入力を入れ替える。
+   最初にその行を見たときの単位は、既にケース分まで入っていればケース、
+   そうでなければ単品。あとはボタンで切り替えた単位をその日その行で保つ。
+   切り替えても合計数量は変わらない */
+function unitModeKey(no, p){
+  return state.date+":"+no+":"+normalizeProductKey(p);
+}
+function unitModeFor(no, p, qty, perCase){
+  var k = unitModeKey(no, p);
+  if (!state.unitModes[k])
+    state.unitModes[k] = (qty >= perCase) ? "case" : "bara";
+  return state.unitModes[k];
+}
+/* 欄に出ていない方の分があるときだけ、合計の横に内訳を出す。
+   例：単品入力で欄が0でも合計100袋なら「（25ケース）」と出て迷わない */
+function qtyBreakText(qty, perCase, mode){
+  var cases = Math.floor(qty/perCase), rest = qty%perCase;
+  var hidden = (mode === "case") ? rest : cases;
+  if (qty <= 0 || hidden === 0) return "";
+  return "（"+cases+"ケース"+(rest > 0 ? "＋"+rest+"袋" : "")+"）";
+}
+/* ケース入力・単品入力を、保存する合計数量へ換算する。
+   単品はケースに満たない分。単品へ換算分以上を打っても合計はそのまま保たれ、
+   表示はケース＋残りの袋へそろう（例：かちわり単品に17 → 4ケース＋1袋・合計17袋） */
 function qtyInputTotal(el){
   var no = Number(el.getAttribute("data-no"));
   var p = normalizeProductKey(el.getAttribute("data-p"));
@@ -897,10 +933,10 @@ function commitQtyInput(el){
   else el.value = total;
   return false;
 }
-/* ＋−ボタンの増減。ケース・袋それぞれ0のときはその欄の−で
-   もう一方を減らさない（欄を分けた意味を保つ）。
-   −ボタンは0でも無効化しない：袋欄へ換算分以上を打った直後は
-   確定前でケース欄が0表示でも、ケースの−を押せるようにするため。
+/* ＋−ボタンの増減。今の単位（ケース／単品）の分だけを増減し、
+   その分が0のときは−でもう一方を減らさない。
+   −ボタンは0でも無効化しない：単品へ換算分以上を打った直後は
+   確定前でケース表示が0でも、ケースの−を押せるようにするため。
    減らせなかったときは false を返す */
 function applyQtyDelta(no, p, act, baseQty){
   var def = PRODUCT_MAP[normalizeProductKey(p)];
@@ -978,7 +1014,7 @@ function unitPriceFor(storeNo, product){
      （例：数量4袋×¥5,480ではなく4袋÷4×¥5,480＝¥5,480）
    ・名畑（73）のおいしい氷2kg：1ケース（6個入り）分の単価¥1,500
      （例：数量6×¥1,500ではなく6個÷6×¥1,500＝¥1,500）
-   ロン（ロングアイス）は4袋=1ケースでケース欄・袋欄を分けて入れるが、
+   ロン（ロングアイス）は4袋=1ケースでケース／単品を切り替えて入れるが、
    単価は1袋分のままなので割らない（例：12袋×¥1,480＝¥17,760）。
    他店のおいしい氷や他の商品も単価×数量のまま割らない。
    売上・日報・配送・注文入力の金額はすべてここを通るので、
@@ -1181,18 +1217,31 @@ function storeEditorHTML(store, d){
       }
       h += "</div>";
       h += ph;
-      h += '<div class="case-controls"><div class="case-grid">';
-      h += '<div class="qtygroup"><span class="qtylabel">ケース</span><span class="stepper">';
-      h += '<button type="button" class="minus'+(caseQty===0 ? " off" : "")+'" aria-label="'+esc(productLabel(p))+'のケースを1減らす" data-act="qty-case-minus" data-no="'+store.no+'" data-p="'+esc(p)+'">−</button>';
-      h += '<input class="num" aria-label="'+esc(productLabel(p))+'のケース数" inputmode="numeric" pattern="[0-9]*" data-qtycase="1" data-no="'+store.no+'" data-p="'+esc(p)+'" value="'+caseQty+'">';
-      h += '<button type="button" class="plus" aria-label="'+esc(productLabel(p))+'のケースを1増やす" data-act="qty-case-plus" data-no="'+store.no+'" data-p="'+esc(p)+'">＋</button>';
-      h += "</span></div>";
-      h += '<div class="qtygroup"><span class="qtylabel">袋</span><span class="stepper">';
-      h += '<button type="button" class="minus'+(bagQty===0 ? " off" : "")+'" aria-label="'+esc(productLabel(p))+'の袋を1減らす" data-act="qty-bag-minus" data-no="'+store.no+'" data-p="'+esc(p)+'">−</button>';
-      h += '<input class="num" aria-label="'+esc(productLabel(p))+'の袋数" inputmode="numeric" pattern="[0-9]*" data-qtybag="1" data-no="'+store.no+'" data-p="'+esc(p)+'" value="'+bagQty+'">';
-      h += '<button type="button" class="plus" aria-label="'+esc(productLabel(p))+'の袋を1増やす" data-act="qty-bag-plus" data-no="'+store.no+'" data-p="'+esc(p)+'">＋</button>';
-      h += "</span></div></div>";
-      h += '<div class="case-total"><span class="totallabel">合計</span>'+
+      /* 数量欄は1つだけ。今の単位（ケース／単品）の分を出し、
+         右のボタン1つで入れ替える。合計袋数は下に大きく出す */
+      var unitMode = unitModeFor(store.no, p, qty, perCase);
+      h += '<div class="case-controls"><div class="case-row"><span class="stepper">';
+      if (unitMode === "case") {
+        h += '<button type="button" class="minus'+(caseQty===0 ? " off" : "")+'" aria-label="'+esc(productLabel(p))+'のケースを1減らす" data-act="qty-case-minus" data-no="'+store.no+'" data-p="'+esc(p)+'">−</button>';
+        h += '<input class="num" aria-label="'+esc(productLabel(p))+'のケース数" inputmode="numeric" pattern="[0-9]*" data-qtycase="1" data-no="'+store.no+'" data-p="'+esc(p)+'" value="'+caseQty+'">';
+        h += '<button type="button" class="plus" aria-label="'+esc(productLabel(p))+'のケースを1増やす" data-act="qty-case-plus" data-no="'+store.no+'" data-p="'+esc(p)+'">＋</button>';
+      } else {
+        h += '<button type="button" class="minus'+(bagQty===0 ? " off" : "")+'" aria-label="'+esc(productLabel(p))+'の単品（袋）を1減らす" data-act="qty-bag-minus" data-no="'+store.no+'" data-p="'+esc(p)+'">−</button>';
+        h += '<input class="num" aria-label="'+esc(productLabel(p))+'の単品（袋）数" inputmode="numeric" pattern="[0-9]*" data-qtybag="1" data-no="'+store.no+'" data-p="'+esc(p)+'" value="'+bagQty+'">';
+        h += '<button type="button" class="plus" aria-label="'+esc(productLabel(p))+'の単品（袋）を1増やす" data-act="qty-bag-plus" data-no="'+store.no+'" data-p="'+esc(p)+'">＋</button>';
+      }
+      h += "</span>";
+      h += '<button type="button" class="unit-toggle '+(unitMode==="case" ? "is-case" : "is-bara")+
+        '" aria-pressed="'+(unitMode==="case")+
+        '" aria-label="入力単位は'+(unitMode==="case" ? "ケース" : "単品")+
+        '。押すと'+(unitMode==="case" ? "単品" : "ケース")+'入力に切り替え"'+
+        ' data-act="qty-unit-toggle" data-no="'+store.no+'" data-p="'+esc(p)+'">'+
+        (unitMode==="case" ? "ケース" : "単品")+
+        '<span class="unit-swap" aria-hidden="true">⇄</span></button>';
+      h += "</div>";
+      h += '<div class="case-total"><span class="totallabel">合計'+
+        '<span class="breakdown num" data-qtybreak="1">'+
+        esc(qtyBreakText(qty, perCase, unitMode))+"</span></span>"+
         '<span class="totalval num" data-qtytotal="1">'+qty+"袋</span></div>";
       h += "</div>";
     } else {
@@ -2117,7 +2166,11 @@ document.addEventListener("click", function(e){
      同じ商品なら合計へ直接増減を重ね、保存・共有は1回だけにする */
   var qtyActs = { "qty-plus":1, "qty-minus":1, "qty-case-plus":1,
     "qty-case-minus":1, "qty-bag-plus":1, "qty-bag-minus":1 };
-  if ((qtyActs[act] || act === "prod-remove") && isQtyInput(document.activeElement)) {
+  /* 打っている途中で単位を切り替えたら、打った分を確定してから入れ替え、
+     入れ替えた先の欄へそのまま打ち続けられるようにする */
+  var refocusUnit = false;
+  if ((qtyActs[act] || act === "prod-remove" || act === "qty-unit-toggle") &&
+      isQtyInput(document.activeElement)) {
     var activeInput = document.activeElement;
     var sameLine = Number(activeInput.getAttribute("data-no")) === no &&
       normalizeProductKey(activeInput.getAttribute("data-p")) === normalizeProductKey(p);
@@ -2128,7 +2181,10 @@ document.addEventListener("click", function(e){
         setLine(no, p, baseQty);
       return;
     }
-    if (!sameLine) commitQtyInput(activeInput);
+    if (sameLine && act === "qty-unit-toggle") {
+      commitQtyInput(activeInput);
+      refocusUnit = true;
+    } else if (!sameLine) commitQtyInput(activeInput);
   }
   switch (act) {
     case "prev-day": goToDate(shiftDate(state.date,-1)); break;
@@ -2166,6 +2222,29 @@ document.addEventListener("click", function(e){
     case "qty-case-minus": case "qty-case-plus":
     case "qty-bag-minus": case "qty-bag-plus":
       applyQtyDelta(no, p, act, qtyOf(d,no,p)); break;
+    case "qty-unit-toggle": {
+      /* ケース入力と単品入力の入れ替えだけ。合計数量・金額は変えない */
+      var unitDef = PRODUCT_MAP[normalizeProductKey(p)];
+      if (unitDef && unitDef.perCase) {
+        var curMode = unitModeFor(no, p, qtyOf(d,no,p), unitDef.perCase);
+        state.unitModes[unitModeKey(no, p)] =
+          curMode === "case" ? "bara" : "case";
+        render();
+        if (refocusUnit) {
+          var unitInputs = document.querySelectorAll("[data-qtycase], [data-qtybag]");
+          for (var ui=0; ui<unitInputs.length; ui++) {
+            if (Number(unitInputs[ui].getAttribute("data-no")) === no &&
+                normalizeProductKey(unitInputs[ui].getAttribute("data-p")) ===
+                  normalizeProductKey(p)) {
+              unitInputs[ui].focus();
+              unitInputs[ui].select();
+              break;
+            }
+          }
+        }
+      }
+      break;
+    }
     case "prod-add":
       if (state.addSel) {
         if (!state.extras[no]) state.extras[no] = [];
@@ -2274,7 +2353,7 @@ document.addEventListener("mousedown", function(e){
   var el = e.target.closest('[data-act="price-clear"], [data-act="kind"], ' +
     '[data-act="qty-plus"], [data-act="qty-minus"], [data-act="qty-case-plus"], ' +
     '[data-act="qty-case-minus"], [data-act="qty-bag-plus"], [data-act="qty-bag-minus"], ' +
-    '[data-act="prod-remove"]');
+    '[data-act="qty-unit-toggle"], [data-act="prod-remove"]');
   if (el) e.preventDefault();
 });
 document.addEventListener("compositionstart", function(e){
@@ -2301,18 +2380,25 @@ document.addEventListener("input", function(e){
   } else if (el.hasAttribute("data-qty") || el.hasAttribute("data-qtycase") ||
              el.hasAttribute("data-qtybag")) {
     el.value = el.value.replace(/[^0-9]/g,"");
-    /* 打っている間も合計だけ先に自動で出す（保存は欄を離れたとき） */
+    /* 打っている間も合計だけ先に自動で出す（保存は欄を離れたとき）。
+       欄は1つだけなので、欄に出ていない方の分は保存済みの合計から取る */
     if (el.hasAttribute("data-qtycase") || el.hasAttribute("data-qtybag")) {
       var li = el.closest("li");
       var def = PRODUCT_MAP[normalizeProductKey(el.getAttribute("data-p"))];
       if (li && def && def.perCase) {
-        var caseInput = li.querySelector("[data-qtycase]");
-        var bagInput = li.querySelector("[data-qtybag]");
         var totalEl = li.querySelector("[data-qtytotal]");
-        if (caseInput && bagInput && totalEl) {
-          var liveTotal = clampQty((Number(caseInput.value)||0)*def.perCase +
-            (Number(bagInput.value)||0));
+        var breakEl = li.querySelector("[data-qtybreak]");
+        if (totalEl) {
+          var savedQty = qtyOf(day(), Number(el.getAttribute("data-no")),
+                               el.getAttribute("data-p"));
+          var enteredNow = Number(el.value)||0;
+          var liveMode = el.hasAttribute("data-qtycase") ? "case" : "bara";
+          var liveTotal = liveMode === "case"
+            ? clampQty(enteredNow*def.perCase + savedQty%def.perCase)
+            : clampQty(Math.floor(savedQty/def.perCase)*def.perCase + enteredNow);
           totalEl.textContent = liveTotal+"袋";
+          if (breakEl)
+            breakEl.textContent = qtyBreakText(liveTotal, def.perCase, liveMode);
         }
       }
     }
@@ -2343,7 +2429,7 @@ document.addEventListener("focusout", function(e){
       renderDeferred = true;
     }
   } else if (isQtyInput(el)) {
-    /* ケース欄から袋欄へ移るような移動先は、描き直し後も同じ欄へ戻す */
+    /* 別の数量欄へ移るような移動先は、描き直し後も同じ欄へ戻す */
     var rel = e.relatedTarget;
     var relKind = null, relNo = null, relP = null;
     if (isQtyInput(rel)) {
