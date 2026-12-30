@@ -100,11 +100,16 @@ ul.plain{list-style:none;margin:0;padding:0}
 .storehead .place{flex-shrink:0;font-size:.875rem;color:var(--dim)}
 .storehead .chev{flex-shrink:0;font-size:1.125rem;color:var(--dim)}
 .editor{border-top:1px solid var(--border);padding:.75rem}
-.prodrow{display:flex;align-items:center;gap:.5rem}
+.prodrow{display:flex;flex-wrap:wrap;align-items:center;column-gap:.5rem;row-gap:.25rem}
 .prodrow .info{flex:1;min-width:0}
 .prodrow .abbr{display:block;font-size:1.125rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .prodrow .pname{display:block;font-size:.75rem;line-height:1.35;color:var(--dim)}
-.prodrow .price{display:block;font-size:.875rem}
+/* 単価と金額は数量ボタンの横の狭い欄に入れず、行いっぱいの1行に出す。
+   金額（= ¥…）は折り返さず右端に置き、注記が長い商品だけ左側で折る */
+.prodrow .price{flex:1 1 100%;display:flex;align-items:baseline;justify-content:space-between;gap:.75rem;font-size:.875rem}
+.prodrow .price-main{min-width:0}
+.prodrow .price-amt{flex-shrink:0;white-space:nowrap}
+.prodrow.caseprod .price{margin-top:.25rem}
 .stepper{display:flex;align-items:center;gap:.375rem}
 .stepper button{width:3rem;height:3rem;flex-shrink:0;border-radius:.75rem;font-size:1.5rem;font-weight:700;line-height:1}
 .stepper .minus{border:1px solid var(--border);background:var(--bg)}
@@ -1139,37 +1144,42 @@ function storeEditorHTML(store, d){
     h += '<span class="pname">'+esc(def ? def.name : productLabel(p))+
       (def && def.perCase ? "（"+def.perCase+"袋=1ケース）"
         : def && def.packNote ? "（"+esc(def.packNote)+"）" : "")+"</span>";
-    h += '<span class="price num">';
+    h += "</span>";
+    /* 単価と金額は数量ボタンの横ではなく、行いっぱいの1行に出す
+       （横の狭い欄だと金額だけ下の行に折れて見にくい） */
+    var ph = '<span class="price num">';
     if (price != null) {
-      h += "単価 "+yen(price);
+      ph += '<span class="price-main">単価 '+yen(price);
       if (canonicalDef) {
-        h += ' <span class="xs dim">（'+esc(canonicalDef.name)+
+        ph += ' <span class="xs dim">（'+esc(canonicalDef.name)+
           (canonicalDef.code!=null ? "（"+canonicalDef.code+"）" : "")+"の単価）</span>";
       } else if (isIta(p)) {
-        h += ' <span class="xs dim">（1つ＝半枚・板氷単価の半額）</span>';
+        ph += ' <span class="xs dim">（1つ＝半枚・板氷単価の半額）</span>';
       }
       if (p==="B3" && priceOverrides[store.no+":B3"]==null)
-        h += ' <span class="xs dim">（ブロックアイス（袋）の単価）</span>';
+        ph += ' <span class="xs dim">（ブロックアイス（袋）の単価）</span>';
       if (p==="B1" && priceOverrides[store.no+":B1"]==null)
-        h += ' <span class="xs dim">（ブロックアイスの単価）</span>';
+        ph += ' <span class="xs dim">（ブロックアイスの単価）</span>';
       if (p==="クラ")
-        h += ' <span class="xs dim">（1ケース・10袋の単価）</span>';
+        ph += ' <span class="xs dim">（1ケース・10袋の単価）</span>';
       if (store.no===82 && p==="おいしい氷")
-        h += ' <span class="xs dim">（1ケース・12個の単価）</span>';
+        ph += ' <span class="xs dim">（1ケース・12個の単価）</span>';
       if (p==="ロン30")
-        h += ' <span class="xs dim">（1ケース・4袋の単価）</span>';
+        ph += ' <span class="xs dim">（1ケース・4袋の単価）</span>';
       if (store.no===73 && p==="おいしい氷2kg")
-        h += ' <span class="xs dim">（1ケース・6個の単価）</span>';
-      if (qty > 0) h += ' <span class="b" style="margin-left:.5rem">= '+yen(lineAmount(store.no, p, qty))+"</span>";
+        ph += ' <span class="xs dim">（1ケース・6個の単価）</span>';
+      ph += "</span>";
+      if (qty > 0) ph += '<span class="price-amt b">= '+yen(lineAmount(store.no, p, qty))+"</span>";
     } else {
-      h += '<span class="dim">単価未登録</span>';
+      ph += '<span class="dim">単価未登録</span>';
     }
-    h += "</span></span>";
+    ph += "</span>";
     if (perCase) {
       if (!isUsual) {
         h += '<button type="button" class="delprod" aria-label="'+esc(productLabel(p))+'を削除" data-act="prod-remove" data-no="'+store.no+'" data-p="'+esc(p)+'">×</button>';
       }
       h += "</div>";
+      h += ph;
       h += '<div class="case-controls"><div class="case-grid">';
       h += '<div class="qtygroup"><span class="qtylabel">ケース</span><span class="stepper">';
       h += '<button type="button" class="minus'+(caseQty===0 ? " off" : "")+'" aria-label="'+esc(productLabel(p))+'のケースを1減らす" data-act="qty-case-minus" data-no="'+store.no+'" data-p="'+esc(p)+'">−</button>';
@@ -1193,6 +1203,7 @@ function storeEditorHTML(store, d){
     if (!isUsual) {
       h += '<button type="button" class="delprod" aria-label="'+esc(productLabel(p))+'を削除" data-act="prod-remove" data-no="'+store.no+'" data-p="'+esc(p)+'">×</button>';
     }
+    h += ph;
     }
     h += "</li>";
   });
