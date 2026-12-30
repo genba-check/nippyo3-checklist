@@ -969,6 +969,10 @@ function unitPriceFor(storeNo, product){
      （例：100袋×¥2,200ではなく10ケース×¥2,200）
    ・モリタ屋（82）のおいしい氷：1ケース（12個入り）分の単価¥2,110
      （例：数量12×¥2,110ではなく1ケース×¥2,110）
+   ・ロン30：全店とも1ケース（4袋）分の単価¥5,480
+     （例：数量4袋×¥5,480ではなく4袋÷4×¥5,480＝¥5,480）
+   ・名畑（73）のおいしい氷2kg：1ケース（6個入り）分の単価¥1,500
+     （例：数量6×¥1,500ではなく6個÷6×¥1,500＝¥1,500）
    他店のおいしい氷や他の商品は単価×数量のまま割らない。
    売上・日報・配送・注文入力の金額はすべてここを通るので、
    どの画面でも同じ金額になる */
@@ -979,6 +983,11 @@ function casePriceDivisor(storeNo, product){
     return def && def.perCase ? def.perCase : 10;
   }
   if (Number(storeNo) === 82 && product === "おいしい氷") return 12;
+  if (product === "ロン30") {
+    var ronDef = PRODUCT_MAP["ロン30"];
+    return ronDef && ronDef.perCase ? ronDef.perCase : 4;
+  }
+  if (Number(storeNo) === 73 && product === "おいしい氷2kg") return 6;
   return null;
 }
 function lineAmount(storeNo, product, qty){
@@ -1147,6 +1156,10 @@ function storeEditorHTML(store, d){
         h += ' <span class="xs dim">（1ケース・10袋の単価）</span>';
       if (store.no===82 && p==="おいしい氷")
         h += ' <span class="xs dim">（1ケース・12個の単価）</span>';
+      if (p==="ロン30")
+        h += ' <span class="xs dim">（1ケース・4袋の単価）</span>';
+      if (store.no===73 && p==="おいしい氷2kg")
+        h += ' <span class="xs dim">（1ケース・6個の単価）</span>';
       if (qty > 0) h += ' <span class="b" style="margin-left:.5rem">= '+yen(lineAmount(store.no, p, qty))+"</span>";
     } else {
       h += '<span class="dim">単価未登録</span>';
@@ -1404,6 +1417,10 @@ function deliveryTabHTML(d){
         h += ' <span class="badge cash" style="margin-left:.5rem">現金集金</span>';
       h += "</span>";
     }
+    if (items.some(function(i){ return i.product==="ロン30"; }))
+      h += '<span class="small dim" style="display:block">ロン30の単価は1ケース（4袋）分</span>';
+    if (store.no===73 && items.some(function(i){ return i.product==="おいしい氷2kg"; }))
+      h += '<span class="small dim" style="display:block">おいしい氷2kgの単価は1ケース（6個）分</span>';
     h += '<span style="display:flex;flex-wrap:wrap;align-items:center;gap:.25rem;margin-top:.25rem">';
     if (store.keyDeposit) h += '<span class="badge key">預鍵</span>';
     h += noteBadges(store.notes) + "</span>";
@@ -1516,6 +1533,8 @@ function salesTabHTML(d){
       h += '<span class="small dim">数量1＝半枚（単価は板氷の半額）</span>';
     if (g.product === "クラ")
       h += '<span class="small dim">単価は1ケース（10袋）分</span>';
+    if (g.product === "ロン30")
+      h += '<span class="small dim">単価は1ケース（4袋）分</span>';
     h += "</h2><ul>";
     g.lines.forEach(function(l){
       var store = storeMap[l.store_no] || { no:l.store_no, name:"店舗"+l.store_no, notes:[] };
@@ -1528,7 +1547,9 @@ function salesTabHTML(d){
       h += "</span>";
       h += '<span class="small dim num" style="display:block">数量 '+l.qty+
         (l.store_no===82 && g.product==="おいしい氷"
-          ? "（単価は1ケース・12個分）" : "")+"</span></span>";
+          ? "（単価は1ケース・12個分）" : "")+
+        (l.store_no===73 && g.product==="おいしい氷2kg"
+          ? "（単価は1ケース・6個分）" : "")+"</span></span>";
       h += priceCellHTML(store, g.product);
       h += '<span class="b num" style="width:6rem;flex-shrink:0;text-align:right">'+
         (price!=null ? yen(lineAmount(l.store_no, g.product, l.qty)) : "—")+"</span></li>";
@@ -1717,7 +1738,12 @@ function reportTabHTML(d){
       .forEach(function(sec){
         var secDone = sec.rows.every(function(r){ return checked[r.key]; });
         h += '<section class="sheetsec"><h3 style="justify-content:space-between">';
-        h += '<span class="b">'+esc(sec.def.title)+"</span>";
+        h += '<span class="b">'+esc(sec.def.title)+
+          (sec.def.products.indexOf("ロン30")>=0
+            ? ' <span class="small dim" style="font-weight:400">単価は1ケース（4袋）分</span>' : "")+
+          (sec.def.products.indexOf("おいしい氷2kg")>=0
+            ? ' <span class="small dim" style="font-weight:400">単価は1ケース（6個）分</span>' : "")+
+          "</span>";
         if (secDone) h += '<span class="pill">✓ 書き写し済み</span>';
         h += "</h3><ul>";
         sec.rows.forEach(function(r){ h += renderRow(r); });
