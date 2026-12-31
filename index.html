@@ -889,27 +889,39 @@ function unitModeFor(no, p, qty, perCase){
     state.unitModes[k] = (qty >= perCase) ? "case" : "bara";
   return state.unitModes[k];
 }
-/* 欄に出ていない方の分があるときだけ、合計の横に内訳を出す。
-   例：単品入力で欄が0でも合計100袋なら「（25ケース）」と出て迷わない */
+/* 合計の横に内訳を出す。ケース入力でケースに満たない分があるときと、
+   単品入力でケース分まで入っているときだけ。
+   例：合計5袋はどちらの単位でも「（1ケース＋1袋）」、
+   合計1袋をケース入力で見ると欄は0だが「（0ケース＋1袋）」と出て迷わない */
 function qtyBreakText(qty, perCase, mode){
   var cases = Math.floor(qty/perCase), rest = qty%perCase;
   var hidden = (mode === "case") ? rest : cases;
   if (qty <= 0 || hidden === 0) return "";
   return "（"+cases+"ケース"+(rest > 0 ? "＋"+rest+"袋" : "")+"）";
 }
+/* 数量欄を実際に打ち替えたかどうか。欄を触っただけ・離れただけでは
+   数量を変えないための印（inputで付ける。値が描画時と違う場合も打ち替え扱い） */
+function qtyInputEdited(el){
+  return el.getAttribute("data-qtydirty") === "1" ||
+    String(el.value) !== String(el.defaultValue);
+}
 /* ケース入力・単品入力を、保存する合計数量へ換算する。
-   単品はケースに満たない分。単品へ換算分以上を打っても合計はそのまま保たれ、
-   表示はケース＋残りの袋へそろう（例：かちわり単品に17 → 4ケース＋1袋・合計17袋） */
+   欄に出るのは今の単位で見た合計そのもの：
+   ・単品の欄＝合計袋数（かちわり1ケース分なら4、クラッシュ10ケース分なら100）
+   ・ケースの欄＝合計に入るケース数（合計5袋なら1。残り1袋は内訳と合計に出る）
+   打ち替えたら、その単位の数で合計を置き換える。もう一方の分を足し残さない
+   （1ケースと打てば合計4袋、切り替えて1と打てば合計1袋）。
+   打ち替えていない欄は保存済みの合計のまま返す。ケースの欄が1でも
+   合計5袋の残り1袋を、触っただけで消さないため */
 function qtyInputTotal(el){
   var no = Number(el.getAttribute("data-no"));
   var p = normalizeProductKey(el.getAttribute("data-p"));
   var def = PRODUCT_MAP[p];
   var qty = qtyOf(day(), no, p);
+  if (!qtyInputEdited(el)) return qty;
   var entered = clampQty(Number(el.value));
   if (el.hasAttribute("data-qtycase") && def && def.perCase)
-    return clampQty(entered*def.perCase + qty%def.perCase);
-  if (el.hasAttribute("data-qtybag") && def && def.perCase)
-    return clampQty(Math.floor(qty/def.perCase)*def.perCase + entered);
+    return clampQty(entered*def.perCase);
   return entered;
 }
 function isQtyInput(el){
@@ -928,28 +940,33 @@ function commitQtyInput(el){
   var def = PRODUCT_MAP[normalizeProductKey(p)];
   if (el.hasAttribute("data-qtycase") && def && def.perCase)
     el.value = Math.floor(total/def.perCase);
-  else if (el.hasAttribute("data-qtybag") && def && def.perCase)
-    el.value = total%def.perCase;
   else el.value = total;
+  el.defaultValue = el.value;
+  el.removeAttribute("data-qtydirty");
   return false;
 }
-/* ＋−ボタンの増減。今の単位（ケース／単品）の分だけを増減し、
-   その分が0のときは−でもう一方を減らさない。
-   −ボタンは0でも無効化しない：単品へ換算分以上を打った直後は
-   確定前でケース表示が0でも、ケースの−を押せるようにするため。
-   減らせなかったときは false を返す */
+/* ＋−ボタンの増減。今の単位の1つ分だけ合計を増減する：
+   ケースなら1ケース分（かちわりは4袋）、単品なら1袋。
+   −は合計が0のときだけ効かず、それ以外は必ず減る。
+   ケースに満たない分だけのとき（合計1袋でケース表示0）に
+   ケースの−を押したら0へ戻り、合計4袋で単品の−を押したら3袋になる。
+   途中で止まったり、−で増えたりはしない。
+   増減できなかったときは false を返す */
 function applyQtyDelta(no, p, act, baseQty){
   var def = PRODUCT_MAP[normalizeProductKey(p)];
   var perCase = def && def.perCase ? def.perCase : null;
-  if (act === "qty-plus" || act === "qty-bag-plus") setLine(no, p, baseQty+1);
-  else if (act === "qty-minus") setLine(no, p, baseQty-1);
-  else if (act === "qty-case-plus" && perCase) setLine(no, p, baseQty+perCase);
-  else if (act === "qty-case-minus" && perCase) {
-    if (Math.floor(baseQty/perCase) === 0) return false;
-    setLine(no, p, baseQty-perCase);
-  } else if (act === "qty-bag-minus" && perCase) {
-    if (baseQty%perCase === 0) return false;
+  if (act === "qty-plus" || act === "qty-bag-plus") {
+    if (baseQty >= 9999) return false;
+    setLine(no, p, baseQty+1);
+  } else if (act === "qty-minus" || act === "qty-bag-minus") {
+    if (baseQty <= 0) return false;
     setLine(no, p, baseQty-1);
+  } else if (act === "qty-case-plus" && perCase) {
+    if (baseQty >= 9999) return false;
+    setLine(no, p, baseQty+perCase);
+  } else if (act === "qty-case-minus" && perCase) {
+    if (baseQty <= 0) return false;
+    setLine(no, p, baseQty-perCase);
   } else return false;
   return true;
 }
@@ -1174,7 +1191,6 @@ function storeEditorHTML(store, d){
     }
     var perCase = def && def.perCase ? def.perCase : null;
     var caseQty = perCase ? Math.floor(qty/perCase) : 0;
-    var bagQty = perCase ? qty%perCase : qty;
     h += '<li class="prodrow'+(perCase ? " caseprod" : "")+'">';
     if (perCase) h += '<div class="case-head">';
     h += '<span class="info">';
@@ -1217,17 +1233,20 @@ function storeEditorHTML(store, d){
       }
       h += "</div>";
       h += ph;
-      /* 数量欄は1つだけ。今の単位（ケース／単品）の分を出し、
-         右のボタン1つで入れ替える。合計袋数は下に大きく出す */
+      /* 数量欄は1つだけ。今の単位で見た合計を出し（ケースならケース数、
+         単品なら合計袋数そのもの）、右のボタン1つで入れ替える。
+         切り替えでは合計は変わらず、数字だけ換算される
+         （かちわり1ケース⇄4単品、クラッシュ10ケース⇄100単品）。
+         合計袋数は下に大きく出す。−が薄くなるのは合計0のときだけ */
       var unitMode = unitModeFor(store.no, p, qty, perCase);
       h += '<div class="case-controls"><div class="case-row"><span class="stepper">';
       if (unitMode === "case") {
-        h += '<button type="button" class="minus'+(caseQty===0 ? " off" : "")+'" aria-label="'+esc(productLabel(p))+'のケースを1減らす" data-act="qty-case-minus" data-no="'+store.no+'" data-p="'+esc(p)+'">−</button>';
+        h += '<button type="button" class="minus'+(qty===0 ? " off" : "")+'" aria-label="'+esc(productLabel(p))+'のケースを1減らす" data-act="qty-case-minus" data-no="'+store.no+'" data-p="'+esc(p)+'">−</button>';
         h += '<input class="num" aria-label="'+esc(productLabel(p))+'のケース数" inputmode="numeric" pattern="[0-9]*" data-qtycase="1" data-no="'+store.no+'" data-p="'+esc(p)+'" value="'+caseQty+'">';
         h += '<button type="button" class="plus" aria-label="'+esc(productLabel(p))+'のケースを1増やす" data-act="qty-case-plus" data-no="'+store.no+'" data-p="'+esc(p)+'">＋</button>';
       } else {
-        h += '<button type="button" class="minus'+(bagQty===0 ? " off" : "")+'" aria-label="'+esc(productLabel(p))+'の単品（袋）を1減らす" data-act="qty-bag-minus" data-no="'+store.no+'" data-p="'+esc(p)+'">−</button>';
-        h += '<input class="num" aria-label="'+esc(productLabel(p))+'の単品（袋）数" inputmode="numeric" pattern="[0-9]*" data-qtybag="1" data-no="'+store.no+'" data-p="'+esc(p)+'" value="'+bagQty+'">';
+        h += '<button type="button" class="minus'+(qty===0 ? " off" : "")+'" aria-label="'+esc(productLabel(p))+'の単品（袋）を1減らす" data-act="qty-bag-minus" data-no="'+store.no+'" data-p="'+esc(p)+'">−</button>';
+        h += '<input class="num" aria-label="'+esc(productLabel(p))+'の単品（袋）数" inputmode="numeric" pattern="[0-9]*" data-qtybag="1" data-no="'+store.no+'" data-p="'+esc(p)+'" value="'+qty+'">';
         h += '<button type="button" class="plus" aria-label="'+esc(productLabel(p))+'の単品（袋）を1増やす" data-act="qty-bag-plus" data-no="'+store.no+'" data-p="'+esc(p)+'">＋</button>';
       }
       h += "</span>";
@@ -2380,8 +2399,10 @@ document.addEventListener("input", function(e){
   } else if (el.hasAttribute("data-qty") || el.hasAttribute("data-qtycase") ||
              el.hasAttribute("data-qtybag")) {
     el.value = el.value.replace(/[^0-9]/g,"");
+    /* 打ち替えた印。触っただけの欄と区別し、確定時に合計を置き換える */
+    el.setAttribute("data-qtydirty", "1");
     /* 打っている間も合計だけ先に自動で出す（保存は欄を離れたとき）。
-       欄は1つだけなので、欄に出ていない方の分は保存済みの合計から取る */
+       打った数がそのまま新しい合計になる（ケースなら×入数、単品ならその数） */
     if (el.hasAttribute("data-qtycase") || el.hasAttribute("data-qtybag")) {
       var li = el.closest("li");
       var def = PRODUCT_MAP[normalizeProductKey(el.getAttribute("data-p"))];
@@ -2389,13 +2410,11 @@ document.addEventListener("input", function(e){
         var totalEl = li.querySelector("[data-qtytotal]");
         var breakEl = li.querySelector("[data-qtybreak]");
         if (totalEl) {
-          var savedQty = qtyOf(day(), Number(el.getAttribute("data-no")),
-                               el.getAttribute("data-p"));
           var enteredNow = Number(el.value)||0;
           var liveMode = el.hasAttribute("data-qtycase") ? "case" : "bara";
           var liveTotal = liveMode === "case"
-            ? clampQty(enteredNow*def.perCase + savedQty%def.perCase)
-            : clampQty(Math.floor(savedQty/def.perCase)*def.perCase + enteredNow);
+            ? clampQty(enteredNow*def.perCase)
+            : clampQty(enteredNow);
           totalEl.textContent = liveTotal+"袋";
           if (breakEl)
             breakEl.textContent = qtyBreakText(liveTotal, def.perCase, liveMode);
