@@ -877,8 +877,8 @@ function setLine(no, p, qty){
 }
 /* ケース換算商品の入力単位。数量欄は1つで、切替ボタンで
    ケース入力と単品（袋）入力を入れ替える。
-   最初にその行を見たときの単位は、既にケース分まで入っていればケース、
-   そうでなければ単品。あとはボタンで切り替えた単位をその日その行で保つ。
+   最初にその行を見たときの単位は、数量にかかわらずいつも単品。
+   あとはボタンで切り替えた単位をその日その行で保つ。
    切り替えても合計数量は変わらない */
 function unitModeKey(no, p){
   return state.date+":"+no+":"+normalizeProductKey(p);
@@ -886,7 +886,7 @@ function unitModeKey(no, p){
 function unitModeFor(no, p, qty, perCase){
   var k = unitModeKey(no, p);
   if (!state.unitModes[k])
-    state.unitModes[k] = (qty >= perCase) ? "case" : "bara";
+    state.unitModes[k] = "bara";
   return state.unitModes[k];
 }
 /* 合計の横に内訳を出す。ケース入力でケースに満たない分があるときと、
