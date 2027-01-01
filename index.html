@@ -889,11 +889,13 @@ function unitModeFor(no, p, qty, perCase){
     state.unitModes[k] = "bara";
   return state.unitModes[k];
 }
-/* 合計は入力単位にかかわらず常にケースでも出す。
-   例：合計5袋は「1ケース＋1袋（5袋）」、単品だけの1袋は
-   「0ケース＋1袋（1袋）」、0袋は「0ケース＋0袋（0袋）」 */
+/* 合計は入力単位にかかわらずケースでも出す。ただしケースが
+   ないときはケースを書かず袋数だけにする。
+   例：合計5袋は「1ケース＋1袋（5袋）」、単品だけの2袋は
+   「2袋」、0袋は「0袋」（袋数だけのときは括弧の合計袋数も出さない） */
 function qtyCaseText(qty, perCase){
   var cases = Math.floor(qty/perCase), rest = qty%perCase;
+  if (cases===0) return rest+"袋";
   return cases+"ケース＋"+rest+"袋";
 }
 /* 数量欄を実際に打ち替えたかどうか。欄を触っただけ・離れただけでは
@@ -1235,6 +1237,7 @@ function storeEditorHTML(store, d){
          切り替えでは合計は変わらず、数字だけ換算される
          （かちわり1ケース⇄4単品、クラッシュ10ケース⇄100単品）。
          合計は下に「○ケース＋○袋（○袋）」で大きく出す。
+         ケースがないときは「○袋」だけにする。
          −が薄くなるのは合計0のときだけ */
       var unitMode = unitModeFor(store.no, p, qty, perCase);
       h += '<div class="case-controls"><div class="case-row"><span class="stepper">';
@@ -1259,7 +1262,9 @@ function storeEditorHTML(store, d){
       h += '<div class="case-total"><span class="totallabel">合計</span>'+
         '<span class="totalval num"><span data-qtytotal="1">'+
         esc(qtyCaseText(qty, perCase))+"</span>"+
-        '<span class="totalbags" data-qtybags="1">（'+qty+"袋）</span></span></div>";
+        '<span class="totalbags" data-qtybags="1"'+
+        (caseQty===0 ? ' style="display:none"' : "")+
+        '>（'+qty+"袋）</span></span></div>";
       h += "</div>";
     } else {
     h += '<span class="stepper">';
@@ -2450,8 +2455,12 @@ document.addEventListener("input", function(e){
             ? clampQty(enteredNow*def.perCase)
             : clampQty(enteredNow);
           totalEl.textContent = qtyCaseText(liveTotal, def.perCase);
-          if (bagsEl)
+          if (bagsEl) {
             bagsEl.textContent = "（"+liveTotal+"袋）";
+            /* ケースがないときは袋数だけなので、括弧の合計袋数は出さない */
+            bagsEl.style.display =
+              Math.floor(liveTotal/def.perCase)===0 ? "none" : "";
+          }
         }
       }
     }
