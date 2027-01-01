@@ -1644,6 +1644,31 @@ function salesTabHTML(d){
   return h;
 }
 /* ---- 日報 ---- */
+/* 日報の数量表示：ケース換算のある商品だけ c/s に統一する。
+   例 クラッシュ100→「10c/s」、101→「10c/s＋1」（＋の後ろは単品の数）、
+   1ケースに満たない単品だけ（9）→「9」のまま。
+   換算は注文入力・積込と同じ既存の入数（perCase）だけを使い、
+   注文の数量・金額の計算には一切触らない */
+function reportQtyText(perCase, qty){
+  if (!perCase || qty < perCase) return String(qty);
+  var cases = Math.floor(qty/perCase), rest = qty%perCase;
+  return rest===0 ? cases+"c/s" : cases+"c/s＋"+rest;
+}
+/* 欄の商品から入数を1つに決める。入数の違う商品が混ざる欄は
+   換算せず数量のまま出す（間違った c/s を出さないため）。
+   ブロックアイス（袋）（5007）欄は B3（4袋=1ケース）の欄なので、
+   旧名「ブロック袋」で入った分も同じ欄として c/s で出す */
+function reportPerCase(products){
+  var found = null;
+  (products || []).forEach(function(p){
+    var def = PRODUCT_MAP[normalizeProductKey(p)];
+    var pc = def && def.perCase ? def.perCase : null;
+    if (!pc) return;
+    if (found == null) found = pc;
+    else if (pc !== found) found = -1;
+  });
+  return found && found > 0 ? found : null;
+}
 function reportCalc(d){
   var storeMap = displayStoreMap(d);
   var cashNos = cashStoreNos(d);
@@ -1675,6 +1700,7 @@ function reportCalc(d){
           rows.push({
             key: sheetDef.id+":"+(group.label||"")+":"+section.title+":"+row.name,
             name: row.name, cash: cash, qty: qty,
+            perCase: reportPerCase(row.products || section.products),
             amount: priced ? amount : null, unpriced: unpriced,
             ita: section.products.some(isIta)
           });
@@ -1690,7 +1716,8 @@ function reportCalc(d){
         sheetAmount += amountTotal;
         groupAmount += amountTotal;
         sections.push({ def:section, groupLabel:group.label, rows:rows,
-          qtyTotal:qtyTotal, amountTotal:amountTotal, unpricedRows:sectionUnpriced,
+          qtyTotal:qtyTotal, perCase:reportPerCase(section.products),
+          amountTotal:amountTotal, unpricedRows:sectionUnpriced,
           ita: section.products.some(isIta) });
       });
       groups.push({
@@ -1713,6 +1740,7 @@ function reportCalc(d){
       name: store ? (store.temp ? store.name+"（新店舗）" : store.name) : "店舗"+o.store_no,
       detail: productLabel(o.product)+"（"+(PRODUCT_MAP[normalizeProductKey(o.product)] ? PRODUCT_MAP[normalizeProductKey(o.product)].name : productLabel(o.product))+"）",
       cash: !!cashNos[o.store_no], qty: o.qty, amount: amount,
+      perCase: reportPerCase([canonicalProduct(o.store_no, o.product)]),
       unpriced: amount == null,
       ita: isIta(canonicalProduct(o.store_no, o.product))
     });
@@ -1751,9 +1779,12 @@ function reportTabHTML(d){
 
   function renderRow(r, detail){
     var done = !!checked[r.key];
+    var qtyText = reportQtyText(r.perCase, r.qty);
+    var longQty = qtyText.length >= 8;
     var h = '<li><button type="button" role="checkbox" aria-checked="'+done+
-      '" aria-label="'+esc(r.name)+"の書き写し"+(done?"チェックを外す":"チェック")+
-      '" class="reportrow'+(done?" done":"")+'" data-act="report-toggle" data-key="'+esc(r.key)+'">';
+      '" aria-label="'+esc(r.name)+" 数量"+esc(qtyText)+"の書き写し"+(done?"チェックを外す":"チェック")+
+      '" class="reportrow'+(done?" done":"")+'"'+(longQty ? ' style="gap:.5rem"' : "")+
+      ' data-act="report-toggle" data-key="'+esc(r.key)+'">';
     h += '<span class="checkbox" aria-hidden="true">✓</span>';
     h += '<span style="flex:1;min-width:0">';
     h += '<span class="b" style="display:block;font-size:1.125rem;line-height:1.35'+
@@ -1768,10 +1799,15 @@ function reportTabHTML(d){
       h += '<span class="small b" style="display:block;color:var(--warn-text)">単価未登録の明細があります（金額は売上タブで登録）</span>';
     h += "</span>";
     h += '<span style="flex-shrink:0;text-align:right"><span class="small dim" style="display:block">数量</span>';
-    h += '<span class="b num" style="display:block;font-size:1.875rem;line-height:1">'+
-      r.qty+"</span></span>";
-    h += '<span style="width:7rem;flex-shrink:0;text-align:right"><span class="small dim" style="display:block">金額</span>';
-    h += '<span class="b num" style="display:block;font-size:1.5rem;line-height:1">'+
+    /* 「10c/s＋1」のような長い表示でも店名を押し潰さないよう、
+       その行だけ数量と金額を少し小さくして店名の幅を残す */
+    h += '<span class="b num" style="display:block;white-space:nowrap;font-size:'+
+      (longQty ? "1.25rem" : qtyText.length>=6 ? "1.625rem" : "1.875rem")+
+      ';line-height:1">'+esc(qtyText)+"</span></span>";
+    h += '<span style="width:'+(longQty ? "5.75rem" : "7rem")+
+      ';flex-shrink:0;text-align:right"><span class="small dim" style="display:block">金額</span>';
+    h += '<span class="b num" style="display:block;white-space:nowrap;font-size:'+
+      (longQty ? "1.25rem" : "1.5rem")+';line-height:1">'+
       (r.amount!=null ? yenTotal(r.amount) : "—")+"</span></span>";
     h += "</button></li>";
     return h;
@@ -1798,7 +1834,7 @@ function reportTabHTML(d){
   h += '<span class="b" style="font-size:1.125rem">日報の書き写し</span>';
   h += '<span class="b num">'+doneSections+" / "+totalSections+" 欄済み</span></div>";
   h += progressBar(doneSections, totalSections);
-  h += '<p class="small dim" style="margin:.5rem 0 0">用紙の並び順に出ます。書き写したら行をタップしてチェックしてください。板氷系は板氷（5001）の欄に店舗ごとに合計し、梅田サンボア・でこは特注板氷（5235）の欄で合計しています。</p>';
+  h += '<p class="small dim" style="margin:.5rem 0 0">用紙の並び順に出ます。書き写したら行をタップしてチェックしてください。ケース換算のある商品の数量はc/sで出ます（10c/s＋1＝10ケース＋単品1）。板氷系は板氷（5001）の欄に店舗ごとに合計し、梅田サンボア・でこは特注板氷（5235）の欄で合計しています。</p>';
   h += "</div>";
 
   h += '<div class="sheetswitch" role="group" aria-label="日報の枚数を切り替え">';
@@ -1829,8 +1865,8 @@ function reportTabHTML(d){
         sec.rows.forEach(function(r){ h += renderRow(r); });
         h += "</ul>";
         h += '<div class="secfoot"><span class="b">計</span><span class="num">数量 '+
-          '<span class="b" style="font-size:1.25rem">'+
-          sec.qtyTotal+"</span> ・ "+
+          '<span class="b" style="font-size:1.25rem;white-space:nowrap">'+
+          esc(reportQtyText(sec.perCase, sec.qtyTotal))+"</span> ・ "+
           '<span class="b" style="font-size:1.25rem">'+yenTotal(sec.amountTotal)+"</span></span></div>";
         h += "</section>";
       });
