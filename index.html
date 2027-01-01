@@ -123,8 +123,8 @@ ul.plain{list-style:none;margin:0;padding:0}
 .delprod{width:2.5rem;height:3rem;flex-shrink:0;border-radius:.75rem;border:1px solid #fca5a5;font-size:1.125rem;font-weight:700;color:var(--red)}
 @media (prefers-color-scheme:dark){.delprod{border-color:#7f1d1d}}
 /* ケース換算のある商品：数量欄は1つだけ置き、右のボタン1つで
-   ケース入力と単品（袋）入力を入れ替える。合計袋数は大きく出す。
-   保存・共有するのは今まで通り合計数量だけ */
+   ケース入力と単品（袋）入力を入れ替える。合計はケース＋袋と
+   合計袋数の両方を大きく出す。保存・共有するのは今まで通り合計数量だけ */
 .prodrow.caseprod{display:block}
 .case-head{display:flex;align-items:center;gap:.5rem}
 .case-controls{margin-top:.375rem;border:1px solid var(--border);background:var(--bg);border-radius:.75rem;padding:.375rem .5rem}
@@ -145,10 +145,10 @@ ul.plain{list-style:none;margin:0;padding:0}
 .unit-toggle.is-bara{background:var(--surface);color:var(--text);border:1px solid var(--border)}
 .unit-toggle:active{opacity:.8}
 .unit-toggle .unit-swap{font-size:1rem;opacity:.75}
-.case-total{margin-top:.375rem;border-top:1px solid var(--border);padding-top:.25rem;display:flex;align-items:baseline;justify-content:space-between;gap:.5rem}
+.case-total{margin-top:.375rem;border-top:1px solid var(--border);padding-top:.25rem;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;column-gap:.5rem;row-gap:.125rem}
 .case-total .totallabel{font-size:1rem;font-weight:700;color:var(--dim)}
-.case-total .breakdown{margin-left:.5rem;font-size:.875rem;font-weight:400;color:var(--dim);white-space:nowrap}
-.case-total .totalval{flex-shrink:0;font-size:1.75rem;line-height:1.15;font-weight:700;color:var(--accent)}
+.case-total .totalval{margin-left:auto;text-align:right;font-size:1.5rem;line-height:1.2;font-weight:700;color:var(--accent);white-space:nowrap}
+.case-total .totalbags{margin-left:.25rem;font-size:1rem;font-weight:700;color:var(--dim);white-space:nowrap}
 .addrow{margin-top:.75rem;display:flex;gap:.5rem}
 .addrow select{
   height:3rem;min-width:0;flex:1;border-radius:.75rem;border:1px solid var(--border);
@@ -889,15 +889,12 @@ function unitModeFor(no, p, qty, perCase){
     state.unitModes[k] = "bara";
   return state.unitModes[k];
 }
-/* 合計の横に内訳を出す。ケース入力でケースに満たない分があるときと、
-   単品入力でケース分まで入っているときだけ。
-   例：合計5袋はどちらの単位でも「（1ケース＋1袋）」、
-   合計1袋をケース入力で見ると欄は0だが「（0ケース＋1袋）」と出て迷わない */
-function qtyBreakText(qty, perCase, mode){
+/* 合計は入力単位にかかわらず常にケースでも出す。
+   例：合計5袋は「1ケース＋1袋（5袋）」、単品だけの1袋は
+   「0ケース＋1袋（1袋）」、0袋は「0ケース＋0袋（0袋）」 */
+function qtyCaseText(qty, perCase){
   var cases = Math.floor(qty/perCase), rest = qty%perCase;
-  var hidden = (mode === "case") ? rest : cases;
-  if (qty <= 0 || hidden === 0) return "";
-  return "（"+cases+"ケース"+(rest > 0 ? "＋"+rest+"袋" : "")+"）";
+  return cases+"ケース＋"+rest+"袋";
 }
 /* 数量欄を実際に打ち替えたかどうか。欄を触っただけ・離れただけでは
    数量を変えないための印（inputで付ける。値が描画時と違う場合も打ち替え扱い） */
@@ -1237,7 +1234,8 @@ function storeEditorHTML(store, d){
          単品なら合計袋数そのもの）、右のボタン1つで入れ替える。
          切り替えでは合計は変わらず、数字だけ換算される
          （かちわり1ケース⇄4単品、クラッシュ10ケース⇄100単品）。
-         合計袋数は下に大きく出す。−が薄くなるのは合計0のときだけ */
+         合計は下に「○ケース＋○袋（○袋）」で大きく出す。
+         −が薄くなるのは合計0のときだけ */
       var unitMode = unitModeFor(store.no, p, qty, perCase);
       h += '<div class="case-controls"><div class="case-row"><span class="stepper">';
       if (unitMode === "case") {
@@ -1258,10 +1256,10 @@ function storeEditorHTML(store, d){
         (unitMode==="case" ? "ケース" : "単品")+
         '<span class="unit-swap" aria-hidden="true">⇄</span></button>';
       h += "</div>";
-      h += '<div class="case-total"><span class="totallabel">合計'+
-        '<span class="breakdown num" data-qtybreak="1">'+
-        esc(qtyBreakText(qty, perCase, unitMode))+"</span></span>"+
-        '<span class="totalval num" data-qtytotal="1">'+qty+"袋</span></div>";
+      h += '<div class="case-total"><span class="totallabel">合計</span>'+
+        '<span class="totalval num"><span data-qtytotal="1">'+
+        esc(qtyCaseText(qty, perCase))+"</span>"+
+        '<span class="totalbags" data-qtybags="1">（'+qty+"袋）</span></span></div>";
       h += "</div>";
     } else {
     h += '<span class="stepper">';
@@ -2444,16 +2442,16 @@ document.addEventListener("input", function(e){
       var def = PRODUCT_MAP[normalizeProductKey(el.getAttribute("data-p"))];
       if (li && def && def.perCase) {
         var totalEl = li.querySelector("[data-qtytotal]");
-        var breakEl = li.querySelector("[data-qtybreak]");
+        var bagsEl = li.querySelector("[data-qtybags]");
         if (totalEl) {
           var enteredNow = Number(el.value)||0;
           var liveMode = el.hasAttribute("data-qtycase") ? "case" : "bara";
           var liveTotal = liveMode === "case"
             ? clampQty(enteredNow*def.perCase)
             : clampQty(enteredNow);
-          totalEl.textContent = liveTotal+"袋";
-          if (breakEl)
-            breakEl.textContent = qtyBreakText(liveTotal, def.perCase, liveMode);
+          totalEl.textContent = qtyCaseText(liveTotal, def.perCase);
+          if (bagsEl)
+            bagsEl.textContent = "（"+liveTotal+"袋）";
         }
       }
     }
