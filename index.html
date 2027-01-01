@@ -137,14 +137,13 @@ ul.plain{list-style:none;margin:0;padding:0}
 /* 切替ボタンは今の入力単位を表示する。ケースのときは色付き、
    単品のときは白地にして、どちらで打っているか一目で分かるようにする */
 .unit-toggle{
-  flex-shrink:0;min-width:6.5rem;height:2.75rem;border-radius:.625rem;
-  padding:0 .75rem;font-size:1.125rem;font-weight:700;
-  display:flex;align-items:center;justify-content:center;gap:.375rem;
+  flex-shrink:0;min-width:4.75rem;height:2.75rem;border-radius:.625rem;
+  padding:0 .5rem;font-size:1.125rem;font-weight:700;
+  display:flex;align-items:center;justify-content:center;
 }
 .unit-toggle.is-case{background:var(--accent);color:var(--on-accent);border:1px solid var(--accent)}
 .unit-toggle.is-bara{background:var(--surface);color:var(--text);border:1px solid var(--border)}
 .unit-toggle:active{opacity:.8}
-.unit-toggle .unit-swap{font-size:1rem;opacity:.75}
 .case-total{margin-top:.375rem;border-top:1px solid var(--border);padding-top:.25rem;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;column-gap:.5rem;row-gap:.125rem}
 .case-total .totallabel{font-size:1rem;font-weight:700;color:var(--dim)}
 .case-total .totalval{margin-left:auto;text-align:right;font-size:1.5rem;line-height:1.2;font-weight:700;color:var(--accent);white-space:nowrap}
@@ -1257,7 +1256,7 @@ function storeEditorHTML(store, d){
         '。押すと'+(unitMode==="case" ? "単品" : "ケース")+'入力に切り替え"'+
         ' data-act="qty-unit-toggle" data-no="'+store.no+'" data-p="'+esc(p)+'">'+
         (unitMode==="case" ? "ケース" : "単品")+
-        '<span class="unit-swap" aria-hidden="true">⇄</span></button>';
+        '</button>';
       h += "</div>";
       h += '<div class="case-total"><span class="totallabel">合計</span>'+
         '<span class="totalval num"><span data-qtytotal="1">'+
